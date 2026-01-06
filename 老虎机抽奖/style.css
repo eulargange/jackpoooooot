@@ -1,30 +1,38 @@
 :root {
-    --primary-color: #d32f2f; /* Festive Red */
-    --secondary-color: #fbc02d; /* Gold */
-    --bg-color: #2c0e0e; /* Dark Red/Brown */
+    --primary-color: #d32f2f;
+    --secondary-color: #fbc02d;
+    --bg-color: #2c0e0e;
     --text-color: #ffffff;
-    --reel-bg: #ffffff;
-    --reel-text: #333;
-    --machine-color: #b71c1c;
+    --reel-bg: #fffdf6;
+    --reel-text: #202020;
+    --machine-red: #b71c1c;
+    --cabinet-red: #8b0f0f;
+    --cabinet-red-dark: #5c0707;
+    --gold-dark: #c18a13;
 }
 
 body {
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     background-color: var(--bg-color);
-    background-image: radial-gradient(circle, #4a1212 10%, #2c0e0e 90%);
+    background-image:
+        radial-gradient(circle at 20% 20%, rgba(251, 192, 45, 0.12) 0%, rgba(0,0,0,0) 40%),
+        radial-gradient(circle at 80% 30%, rgba(211, 47, 47, 0.10) 0%, rgba(0,0,0,0) 45%),
+        radial-gradient(circle, #4a1212 10%, #2c0e0e 90%);
     color: var(--text-color);
     margin: 0;
     padding: 0;
     display: flex;
     justify-content: center;
-    align-items: center;
+    align-items: flex-start;
     min-height: 100vh;
+    padding: 40px 0;
+    box-sizing: border-box;
 }
 
 .container {
     text-align: center;
-    width: 90%;
-    max-width: 1000px;
+    width: 95%;
+    max-width: 1400px;
 }
 
 header h1 {
@@ -34,36 +42,160 @@ header h1 {
     font-size: 3rem;
 }
 
-.controls-top {
-    margin-bottom: 30px;
-    font-size: 1.2rem;
-    background: rgba(0,0,0,0.3);
-    padding: 15px;
+.sidebar-toggle {
+    position: fixed;
+    top: 18px;
+    left: 18px;
+    z-index: 1101;
+    background: linear-gradient(180deg, #ffd740 0%, #f9a825 100%);
+    border: none;
+    padding: 10px 14px;
     border-radius: 10px;
-    display: inline-flex;
-    gap: 20px;
-    align-items: center;
+    cursor: pointer;
+    font-weight: 800;
+    color: #3e2723;
+    box-shadow: 0 8px 18px rgba(0,0,0,0.35);
 }
 
-input[type="file"] {
+.sidebar {
+    position: fixed;
+    top: 0;
+    left: -340px;
+    width: 320px;
+    height: 100%;
+    background:
+        linear-gradient(180deg, rgba(255,255,255,0.06) 0%, rgba(0,0,0,0.20) 100%),
+        linear-gradient(180deg, var(--cabinet-red) 0%, var(--cabinet-red-dark) 100%);
+    box-shadow: 2px 0 18px rgba(0,0,0,0.55);
+    z-index: 1102;
+    transition: left 0.25s ease;
+    padding: 18px;
+    box-sizing: border-box;
+    border-right: 2px solid rgba(251, 192, 45, 0.7);
+    color: rgba(255,255,255,0.92);
+    overflow-y: auto;
+}
+
+.sidebar.open {
+    left: 0;
+}
+
+.sidebar-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid rgba(255,255,255,0.15);
+    padding-bottom: 10px;
+    margin-bottom: 14px;
+}
+
+.sidebar-header h2 {
+    margin: 0;
+    color: var(--secondary-color);
+    font-size: 1.35rem;
+}
+
+.close-btn-small {
+    background: none;
+    border: none;
+    color: rgba(255,255,255,0.9);
+    font-size: 2rem;
+    cursor: pointer;
+    line-height: 1;
+}
+
+.config-group {
+    margin-bottom: 14px;
+    background: rgba(0,0,0,0.18);
+    border: 1px solid rgba(251, 192, 45, 0.18);
+    padding: 12px;
+    border-radius: 12px;
+}
+
+.config-group h3 {
+    margin: 0 0 10px 0;
+    font-size: 1.02rem;
+    color: rgba(255,255,255,0.92);
+    border-bottom: 1px solid rgba(255,255,255,0.12);
+    padding-bottom: 6px;
+}
+
+.config-group label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 0.92rem;
+    color: rgba(255,255,255,0.88);
+}
+
+.config-group input[type="number"] {
+    width: 100%;
+    padding: 9px;
+    box-sizing: border-box;
+    border-radius: 10px;
+    border: 1px solid rgba(251, 192, 45, 0.35);
+    background: rgba(255,255,255,0.95);
+    color: #333;
+    font-size: 1rem;
+}
+
+.sidebar select {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.sidebar input[type="file"] {
     display: none;
 }
 
-.custom-file-upload {
-    border: 1px solid #ccc;
+.sidebar .custom-file-upload {
+    border: 1px solid rgba(251, 192, 45, 0.75);
     display: inline-block;
-    padding: 6px 12px;
+    padding: 10px 12px;
     cursor: pointer;
-    background: #fff;
-    color: #333;
-    border-radius: 5px;
-    font-size: 0.9rem;
+    background: transparent;
+    color: rgba(251, 192, 45, 0.95);
+    border-radius: 10px;
+    font-size: 0.95rem;
+    width: 100%;
+    text-align: center;
+    box-sizing: border-box;
+    transition: all 0.15s ease;
+    font-weight: 800;
 }
 
-#file-name {
-    font-size: 0.8rem;
-    color: #ccc;
-    margin-left: 5px;
+.sidebar .custom-file-upload:hover {
+    background: rgba(251, 192, 45, 0.95);
+    color: #3e2723;
+}
+
+.file-name-display {
+    margin-top: 10px;
+    font-size: 0.85rem;
+    color: rgba(251, 192, 45, 0.9);
+    word-break: break-all;
+}
+
+.sidebar-hint {
+    margin-top: 10px;
+    font-size: 0.85rem;
+    color: rgba(255,255,255,0.78);
+    line-height: 1.3;
+}
+
+.status-bar {
+    margin: 0 auto 18px auto;
+    display: inline-flex;
+    gap: 18px;
+    align-items: center;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: rgba(0,0,0,0.35);
+    border: 1px solid rgba(251, 192, 45, 0.25);
+    font-size: 1.05rem;
+}
+
+.status-bar > div {
+    color: rgba(255,255,255,0.92);
 }
 
 select {
@@ -75,54 +207,71 @@ select {
     color: #333;
 }
 
-.slot-machine {
-    background: var(--machine-color);
-    padding: 20px;
-    border-radius: 20px;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.8), inset 0 0 50px rgba(0,0,0,0.5);
-    border: 5px solid var(--secondary-color);
+/* ... existing code ... */
+.machines-container {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    justify-content: center;
+    align-items: flex-start;
+    margin: 10px auto 0 auto;
+}
+
+.big-slot-machine {
     display: inline-block;
-    position: relative;
+    padding: 18px;
+    border-radius: 26px;
+    background:
+        linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(0,0,0,0.18) 100%),
+        radial-gradient(circle at 20% 10%, rgba(251, 192, 45, 0.22) 0%, rgba(0,0,0,0) 35%),
+        linear-gradient(180deg, var(--cabinet-red) 0%, var(--cabinet-red-dark) 100%);
+    border: 10px solid var(--secondary-color);
+    box-shadow:
+        0 14px 40px rgba(0,0,0,0.75),
+        inset 0 0 0 4px var(--gold-dark),
+        inset 0 0 30px rgba(0,0,0,0.35);
     max-width: 95vw;
 }
 
-.reel-frame {
+.slot-rows-container {
+    background:
+        linear-gradient(180deg, rgba(255,255,255,0.10) 0%, rgba(0,0,0,0.22) 100%),
+        linear-gradient(180deg, var(--machine-red) 0%, #7f0c0c 100%);
+    padding: 18px 18px 22px 18px;
+    border-radius: 18px;
+    box-shadow: inset 0 0 40px rgba(0,0,0,0.55);
+    border: 2px solid rgba(251, 192, 45, 0.55);
+    display: grid;
+    gap: 15px;
+}
+
+.slot-row {
     display: flex;
+    justify-content: center;
+    background: transparent;
+    padding: 0;
+    border-radius: 0;
+    position: relative;
+    box-shadow: none;
+    border: none;
+}
+
+.reel-frame-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 80px);
+    grid-auto-rows: 120px;
     gap: 8px;
-    background: #000;
-    padding: 15px;
-    border-radius: 10px;
-    position: relative;
-    box-shadow: inset 0 0 20px #000;
     justify-content: center;
-}
-
-.reel-window {
-    width: 80px;
-    height: 120px;
-    background: var(--reel-bg);
-    border-radius: 5px;
-    overflow: hidden;
+    background:
+        linear-gradient(180deg, rgba(255,255,255,0.06) 0%, rgba(0,0,0,0.30) 100%),
+        #050505;
+    padding: 10px;
+    border-radius: 14px;
+    box-shadow:
+        inset 0 0 22px rgba(0,0,0,0.95),
+        0 4px 14px rgba(0,0,0,0.35);
+    border: 1px solid rgba(251, 192, 45, 0.25);
     position: relative;
-    box-shadow: inset 0 0 10px rgba(0,0,0,0.5);
-}
-
-.reel {
-    /* Will be transformed via JS */
-}
-
-.reel-item {
-    height: 120px;
-    line-height: 120px;
-    font-size: 3.5rem;
-    font-weight: bold;
-    color: var(--reel-text);
-    border-bottom: 1px solid #eee;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-family: 'Courier New', Courier, monospace;
 }
 
 .payline {
@@ -138,8 +287,72 @@ select {
     z-index: 10;
 }
 
+.reel-window {
+    width: 80px;
+    height: 120px;
+    background: var(--reel-bg);
+    border-radius: 8px;
+    overflow: hidden;
+    position: relative;
+    box-shadow:
+        inset 0 0 10px rgba(0,0,0,0.45),
+        0 1px 0 rgba(255,255,255,0.12);
+    border: 1px solid rgba(0,0,0,0.16);
+}
+
+.reel-item {
+    height: 120px;
+    line-height: 120px;
+    font-size: 3.5rem;
+    font-weight: bold;
+    color: var(--reel-text);
+    border-bottom: 1px solid #eee;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Courier New', Courier, monospace;
+    letter-spacing: 0.06em;
+}
+
+/* 适配小屏幕 */
+@media (max-width: 1400px) {
+    .reel-frame-grid {
+        grid-template-columns: repeat(8, 60px);
+        grid-auto-rows: 90px;
+        gap: 6px;
+    }
+    .reel-window {
+        width: 60px;
+        height: 90px;
+    }
+    .reel-item {
+        height: 90px;
+        line-height: 90px;
+        font-size: 2.8rem;
+    }
+}
+
+@media (max-width: 1000px) {
+    .reel-frame-grid {
+        grid-template-columns: repeat(8, 40px);
+        grid-auto-rows: 60px;
+        gap: 4px;
+    }
+    .reel-window {
+        width: 40px;
+        height: 60px;
+    }
+    .reel-item {
+        height: 60px;
+        line-height: 60px;
+        font-size: 1.8rem;
+    }
+}
+
+
 .machine-body-bottom {
-    margin-top: 30px;
+    margin-top: 14px;
 }
 
 .spin-button {
@@ -200,7 +413,17 @@ select {
     animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
 
-/* Modal */
+.badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, #ffd740 0%, #f9a825 100%);
+    color: #3e2723;
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+
 .modal {
     position: fixed;
     top: 0;
@@ -222,7 +445,7 @@ select {
 }
 
 .modal-content {
-    background: linear-gradient(135deg, #fff8e1 0%, #ffecb3 100%);
+    background: linear-gradient(135deg, #fff 0%, #f5f5f5 100%);
     padding: 40px;
     border-radius: 20px;
     text-align: center;
@@ -230,7 +453,8 @@ select {
     box-shadow: 0 0 50px var(--secondary-color);
     transform: scale(1);
     transition: transform 0.3s;
-    min-width: 300px;
+    min-width: 400px;
+    max-width: 800px;
 }
 
 .modal.hidden .modal-content {
@@ -239,24 +463,50 @@ select {
 
 .close-btn {
     position: absolute;
-    top: 10px;
-    right: 20px;
-    font-size: 2rem;
+    top: 15px;
+    right: 25px;
+    font-size: 2.5rem;
     cursor: pointer;
-    color: #555;
+    color: #999;
+    transition: color 0.2s;
+}
+
+.close-btn:hover {
+    color: var(--primary-color);
 }
 
 .winner-name {
-    font-size: 4rem;
+    font-size: 5rem;
     color: var(--primary-color);
-    margin: 20px 0;
-    font-weight: bold;
+    margin: 25px 0;
+    font-weight: 900;
     text-shadow: 2px 2px 0px rgba(0,0,0,0.1);
+    font-family: 'Segoe UI', sans-serif;
 }
 
 .prize-name {
+    font-size: 2rem;
+    color: #444;
+    font-weight: bold;
+    margin-bottom: 20px;
+    background: #f0f0f0;
+    display: inline-block;
+    padding: 5px 20px;
+    border-radius: 50px;
+}
+
+.winner-id {
     font-size: 1.5rem;
-    color: #555;
+    color: #666;
+    margin-bottom: 5px;
+    font-family: 'Courier New', monospace;
+    letter-spacing: 2px;
+}
+
+.winner-name-text {
+    font-size: 3.5rem;
+    color: #333;
+    font-weight: bold;
 }
 
 @keyframes popIn {
@@ -264,4 +514,3 @@ select {
     100% { transform: scale(1); opacity: 1; }
 }
 
-/* Confetti effect (optional simplified CSS only) */
