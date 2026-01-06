@@ -10,45 +10,20 @@
 </head>
 
 <body>
-    <!-- 侧边栏开关按钮 -->
-    <button id="sidebar-toggle" class="sidebar-toggle">⚙️ 设置</button>
-
-    <!-- 侧边栏 -->
-    <div id="sidebar" class="sidebar">
-        <div class="sidebar-header">
-            <h2>设置面板</h2>
-            <button id="sidebar-close" class="close-btn-small">&times;</button>
-        </div>
-        <div class="sidebar-content">
-            <div class="config-group">
-                <h3>📂 数据导入</h3>
-                <div class="file-upload">
-                    <label for="excel-upload" class="custom-file-upload">
-                        选择 Excel 文件
-                    </label>
-                    <input type="file" id="excel-upload" accept=".xlsx, .xls" />
-                    <div id="file-name" class="file-name-display">未选择文件</div>
-                </div>
-            </div>
-
-            <div class="config-group">
-                <h3>⚙️ 抽奖参数</h3>
-                <label for="spin-duration">动画时长 (秒):</label>
-                <input type="number" id="spin-duration" value="5" min="2" max="20" step="1">
-
-                <label for="batch-count" style="margin-top: 10px; display: block;">同时中奖人数:</label>
-                <input type="number" id="batch-count" value="1" min="1" max="5" step="1">
-            </div>
-        </div>
-    </div>
-
     <div class="container">
         <header>
             <h1>🎉 标出幸运，定下幸福 🎉</h1>
         </header>
 
         <div class="controls-top">
-            <!-- 移除了原有的文件上传，只保留奖项选择 -->
+            <div class="file-upload">
+                <label for="excel-upload" class="custom-file-upload">
+                    📂 导入人员名单 (Excel)
+                </label>
+                <input type="file" id="excel-upload" accept=".xlsx, .xls" />
+                <span id="file-name">未选择文件</span>
+            </div>
+
             <div class="prize-control">
                 <label for="prize-selector">选择奖项：</label>
                 <select id="prize-selector">
@@ -58,12 +33,56 @@
             </div>
         </div>
 
-        <div id="slot-machine-container">
-            <!-- 动态生成老虎机行 -->
-        </div>
+        <div class="slot-machine">
+            <div class="reel-frame">
+                <!-- 8个卷轴 -->
+                <div class="reel-window">
+                    <div class="reel" id="reel-1">
+                        <div class="reel-container"></div>
+                    </div>
+                </div>
+                <div class="reel-window">
+                    <div class="reel" id="reel-2">
+                        <div class="reel-container"></div>
+                    </div>
+                </div>
+                <div class="reel-window">
+                    <div class="reel" id="reel-3">
+                        <div class="reel-container"></div>
+                    </div>
+                </div>
+                <div class="reel-window">
+                    <div class="reel" id="reel-4">
+                        <div class="reel-container"></div>
+                    </div>
+                </div>
+                <div class="reel-window">
+                    <div class="reel" id="reel-5">
+                        <div class="reel-container"></div>
+                    </div>
+                </div>
+                <div class="reel-window">
+                    <div class="reel" id="reel-6">
+                        <div class="reel-container"></div>
+                    </div>
+                </div>
+                <div class="reel-window">
+                    <div class="reel" id="reel-7">
+                        <div class="reel-container"></div>
+                    </div>
+                </div>
+                <div class="reel-window">
+                    <div class="reel" id="reel-8">
+                        <div class="reel-container"></div>
+                    </div>
+                </div>
 
-        <div class="machine-body-bottom">
-            <button id="action-btn" class="action-btn">开始抽奖</button>
+                <div class="payline"></div>
+            </div>
+
+            <div class="machine-body-bottom">
+                <button id="action-btn" class="spin-button">开始抽奖</button>
+            </div>
         </div>
 
         <div class="winners-section">
