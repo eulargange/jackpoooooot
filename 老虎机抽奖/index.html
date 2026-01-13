@@ -10,6 +10,7 @@
 </head>
 
 <body>
+    <div id="settings-hotspot" class="settings-hotspot"></div>
     <button id="sidebar-toggle" class="sidebar-toggle">⚙️ 设置</button>
 
     <div id="sidebar" class="sidebar">
@@ -38,6 +39,8 @@
                         📥 导入进度
                     </label>
                     <input type="file" id="import-json" accept=".json" style="display:none;" />
+                    <button id="clear-winners-btn" class="sidebar-btn" style="background-color:#e74c3c;">🗑️
+                        清空中奖名单</button>
                 </div>
                 <div class="sidebar-hint">
                     可将当前中奖名单和剩余名额导出，在新电脑上导入以继续抽奖。
@@ -66,22 +69,29 @@
         </div>
     </div>
 
-    <div class="container">
-        <header>
-            <h1>🎉 标定你的幸运 🎉</h1>
-        </header>
+    <div id="scroll-container" class="scroll-container">
+        <section id="page-draw" class="page">
+            <div class="container">
+                <header>
+                    <h1>🎉 标定你的幸运 🎉</h1>
+                </header>
 
-        <div id="machines-container" class="machines-container" data-count="0"></div>
+                <div id="machines-container" class="machines-container" data-count="0"></div>
 
-        <div class="machine-body-bottom">
-            <button id="action-btn" class="spin-button">抽取</button>
-        </div>
-
-        <div class="winners-section">
-            <h2>🏆 中奖名单 🏆</h2>
-            <div id="winners-list">
+                <div class="machine-body-bottom">
+                    <button id="action-btn" class="spin-button">抽取</button>
+                </div>
             </div>
-        </div>
+        </section>
+
+        <section id="page-winners" class="page">
+            <div class="container">
+                <div class="winners-section">
+                    <h2>🏆 中奖名单 🏆</h2>
+                    <div id="winners-list"></div>
+                </div>
+            </div>
+        </section>
     </div>
 
     <div id="modal" class="modal hidden">

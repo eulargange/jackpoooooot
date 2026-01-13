@@ -23,6 +23,8 @@
     const sidebarPrizeLeft = document.getElementById("sidebar-prize-left");
     const exportBtn = document.getElementById("export-btn");
     const importInput = document.getElementById("import-json");
+    const clearWinnersBtn = document.getElementById("clear-winners-btn");
+    const scrollContainer = document.getElementById("scroll-container");
 
     // const currentPrizeName = document.getElementById("current-prize-name"); // 已移除
     const prizeCountInfo = document.getElementById("prize-count-info");
@@ -299,10 +301,60 @@
         };
     }
 
+    function resizeMachine() {
+        const container = document.getElementById('machines-container');
+        if (!container) return;
+        const machine = container.querySelector('.big-slot-machine');
+        if (!machine) return;
+        const header = document.querySelector('#page-draw header');
+
+        // 1. 先尝试显示 Header，以获取标准布局下的尺寸
+        if (header) header.style.display = '';
+
+        // 重置为基础绝对定位状态以获取自然尺寸
+        machine.style.transform = 'translate(-50%, -50%)';
+        
+        const mw = machine.offsetWidth;
+        const mh = machine.offsetHeight;
+        
+        // 第一次测量容器尺寸
+        let cw = container.clientWidth;
+        let ch = container.clientHeight;
+        
+        if (mw === 0 || mh === 0) return;
+
+        let scaleX = cw / mw;
+        let scaleY = ch / mh;
+
+        // 2. 智能空间检测
+        // 如果垂直缩放比例过小 (<0.6)，说明纵向空间严重不足
+        // 此时隐藏标题，以腾出更多空间给老虎机
+        if (header && scaleY < 0.6) {
+            header.style.display = 'none';
+            // 隐藏后，容器高度会增加（因为 flex: 1 1 auto），需重新测量
+            ch = container.clientHeight;
+            // 宽度通常不变，但为了保险也重新获取
+            cw = container.clientWidth;
+            
+            // 重新计算比例
+            scaleX = cw / mw;
+            scaleY = ch / mh;
+        }
+        
+        // 取较小值以同时适配宽高，并保留 10% 边距 (上下左右各5%)
+        // 这样可以确保视觉上不会太满，也给标题留出更多视觉空间
+        const scale = Math.min(scaleX, scaleY) * 0.90;
+        
+        machine.style.transform = `translate(-50%, -50%) scale(${scale})`;
+    }
+
     function renderMachines(count) {
         machinesContainer.innerHTML = buildRowsHtml(count);
         const rowEls = Array.from(machinesContainer.querySelectorAll(".slot-row"));
-        state.machines = rowEls.map((row) => initRow(row)); // 这里 state.machines 实际上存的是 rows
+        state.machines = rowEls.map((row) => initRow(row)); 
+        // 渲染完成后调整尺寸
+        // 使用 setTimeout 确保 DOM 渲染完成
+        setTimeout(resizeMachine, 0);
     }
 
     function resetMainReels() {
@@ -592,11 +644,51 @@
     }
 
     function setupSidebar() {
+        const settingsHotspot = document.getElementById("settings-hotspot");
+        let hideToggleTimer = null;
+
+        function closeSidebar() {
+            sidebar.classList.remove("open");
+
+            const hoveringHotspot = !!settingsHotspot && settingsHotspot.matches(":hover");
+            const hoveringToggle = sidebarToggle.matches(":hover");
+            if (hoveringHotspot || hoveringToggle) return;
+
+            hideSidebarToggle();
+        }
+
+        function showSidebarToggle() {
+            if (hideToggleTimer) {
+                window.clearTimeout(hideToggleTimer);
+                hideToggleTimer = null;
+            }
+            sidebarToggle.classList.add("is-visible");
+        }
+
+        function hideSidebarToggle() {
+            if (sidebar.classList.contains("open")) return;
+            sidebarToggle.classList.remove("is-visible");
+        }
+
+        function scheduleHideSidebarToggle() {
+            if (hideToggleTimer) window.clearTimeout(hideToggleTimer);
+            hideToggleTimer = window.setTimeout(hideSidebarToggle, 220);
+        }
+
+        if (settingsHotspot) {
+            settingsHotspot.addEventListener("mouseenter", showSidebarToggle);
+            settingsHotspot.addEventListener("mouseleave", scheduleHideSidebarToggle);
+        }
+
+        sidebarToggle.addEventListener("mouseenter", showSidebarToggle);
+        sidebarToggle.addEventListener("mouseleave", scheduleHideSidebarToggle);
+
         sidebarToggle.addEventListener("click", (e) => {
             e.stopPropagation(); // 阻止冒泡，防止触发 document 点击
             sidebar.classList.add("open");
+            sidebarToggle.classList.remove("is-visible");
         });
-        sidebarClose.addEventListener("click", () => sidebar.classList.remove("open"));
+        sidebarClose.addEventListener("click", closeSidebar);
         
         // 点击侧边栏内部不关闭
         sidebar.addEventListener("click", (e) => {
@@ -606,7 +698,7 @@
         // 点击页面其他区域关闭侧边栏
         document.addEventListener("click", (e) => {
             if (sidebar.classList.contains("open") && e.target !== sidebarToggle) {
-                sidebar.classList.remove("open");
+                closeSidebar();
             }
         });
     }
@@ -616,6 +708,17 @@
             state.currentPrizeIndex = Number(e.target.value);
             updateStatus();
         });
+
+        if (clearWinnersBtn) {
+            clearWinnersBtn.addEventListener("click", () => {
+                if (confirm("确认清空中奖名单？此操作不可恢复。")) {
+                    state.winners = [];
+                    localStorage.removeItem(STORAGE_KEY_WINNERS);
+                    winnersList.innerHTML = "";
+                    alert("已清空中奖名单");
+                }
+            });
+        }
 
         machineCountInput.addEventListener("change", (e) => {
             const next = clampInt(e.target.value, 1, 5, state.machineCount);
@@ -738,12 +841,138 @@
         });
     }
 
+        window.addEventListener('resize', () => {
+            resizeMachine();
+        });
+
         actionBtn.addEventListener("click", startDraw);
         closeModalBtn.addEventListener("click", () => {
             hideModal();
             resetMainReels();
             updateStatus();
         });
+    }
+
+    function setupScrollController() {
+        if (!scrollContainer) return;
+        
+        let currentPage = 0; // 0: 抽奖页, 1: 中奖名单页
+        let isScrolling = false;
+        let lastTime = 0;
+        const scrollDelay = 600; // 页面切换冷却时间
+        
+        // Parallax Elements
+        const drawEl = document.querySelector("#page-draw .container");
+        const winnersEl = document.querySelector("#page-winners .container");
+
+        function updateParallax() {
+            // 简单的视差效果：非当前页的内容稍微偏移
+            if (currentPage === 0) {
+                if(drawEl) drawEl.style.transform = 'translateY(0)';
+                if(winnersEl) winnersEl.style.transform = 'translateY(30vh)'; // 下一页内容下沉
+            } else {
+                if(drawEl) drawEl.style.transform = 'translateY(-30vh)'; // 上一页内容上浮
+                if(winnersEl) winnersEl.style.transform = 'translateY(0)';
+            }
+        }
+
+        function scrollToPage(index) {
+            if (index < 0) index = 0;
+            if (index > 1) index = 1;
+            
+            currentPage = index;
+            scrollContainer.style.transform = `translateY(-${index * 100}vh)`;
+            
+            updateParallax();
+        }
+
+        // 初始化视差位置
+        updateParallax();
+
+        // 滚轮事件
+        window.addEventListener('wheel', (e) => {
+            // 防止侧边栏滚动触发全屏翻页
+            if (e.target.closest('.sidebar')) return;
+
+            const now = Date.now();
+            // 冷却检查
+            if (now - lastTime < scrollDelay) return;
+
+            if (currentPage === 1) {
+                // 检查是否在中奖名单内部滚动
+                const list = document.getElementById('winners-list');
+                if (list) {
+                    // 向上滚动
+                    if (e.deltaY < 0) {
+                        if (list.scrollTop > 0) return; // 列表还没到顶，允许列表滚动，不切页
+                        // 列表到顶了，切换到上一页
+                        scrollToPage(0);
+                        lastTime = now;
+                    } 
+                    // 向下滚动
+                    else if (e.deltaY > 0) {
+                        // 如果列表还没到底，允许列表滚动
+                        // 如果到底了，也没有下一页了，不做操作
+                        return;
+                    }
+                } else {
+                    // 没有列表元素，直接切页逻辑
+                    if (e.deltaY < 0) {
+                         scrollToPage(0);
+                         lastTime = now;
+                    }
+                }
+            } else {
+                // Page 0
+                if (e.deltaY > 0) {
+                    scrollToPage(1);
+                    lastTime = now;
+                }
+            }
+        }, { passive: false });
+
+        // 键盘事件
+        window.addEventListener('keydown', (e) => {
+            const now = Date.now();
+            if (now - lastTime < 200) return; // 键盘防抖略短一点
+
+            if (e.key === 'ArrowDown') {
+                if (currentPage === 0) {
+                    scrollToPage(1);
+                    lastTime = now;
+                }
+            } else if (e.key === 'ArrowUp') {
+                if (currentPage === 1) {
+                    scrollToPage(0);
+                    lastTime = now;
+                }
+            }
+        });
+
+        // 触摸事件
+        let touchStartY = 0;
+        window.addEventListener('touchstart', (e) => {
+            touchStartY = e.changedTouches[0].screenY;
+        }, { passive: true });
+
+        window.addEventListener('touchend', (e) => {
+            const touchEndY = e.changedTouches[0].screenY;
+            const diff = touchEndY - touchStartY;
+            
+            if (Math.abs(diff) < 50) return; // 滑动距离太短忽略
+
+            if (diff < 0) { // 上滑 -> 下一页
+                if (currentPage === 0) scrollToPage(1);
+            } else { // 下滑 -> 上一页
+                // 这里也应该检查 winners-list 的 scrollTop，但触摸判断比较复杂
+                // 简单起见，如果在 Page 1 且 winners-list 到顶，则切页
+                if (currentPage === 1) {
+                    const list = document.getElementById('winners-list');
+                    if (list && list.scrollTop > 0) return; 
+                    scrollToPage(0);
+                }
+            }
+        }, { passive: true });
     }
 
     async function init() {
@@ -776,6 +1005,7 @@
         loadWinners(); // 加载并显示历史中奖名单
         setupSidebar();
         setupEvents();
+        setupScrollController();
         updateStatus();
     }
 

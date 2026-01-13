@@ -39,9 +39,17 @@ function Write-Response([System.Net.Sockets.NetworkStream]$Stream, [int]$StatusC
   ) -join $CRLF
 
   $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($headers)
-  $Stream.Write($headerBytes, 0, $headerBytes.Length)
-  if ($BodyBytes.Length -gt 0) {
-    $Stream.Write($BodyBytes, 0, $BodyBytes.Length)
+  try {
+    $Stream.Write($headerBytes, 0, $headerBytes.Length)
+    if ($BodyBytes.Length -gt 0) {
+      $Stream.Write($BodyBytes, 0, $BodyBytes.Length)
+    }
+  } catch [System.IO.IOException] {
+    return
+  } catch [System.ObjectDisposedException] {
+    return
+  } catch {
+    return
   }
 }
 
@@ -140,6 +148,12 @@ try {
       $contentType = Get-ContentType $localPath
       $body = if ($method -eq 'HEAD') { New-Object byte[] 0 } else { [System.IO.File]::ReadAllBytes($localPath) }
       Write-Response $stream 200 'OK' $contentType $body
+    } catch [System.IO.IOException] {
+      continue
+    } catch [System.ObjectDisposedException] {
+      continue
+    } catch {
+      continue
     } finally {
       $client.Close()
     }

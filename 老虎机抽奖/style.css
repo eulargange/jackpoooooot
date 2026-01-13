@@ -25,7 +25,7 @@ body {
     justify-content: center;
     align-items: flex-start;
     min-height: 100vh;
-    padding: 40px 0;
+    padding: 10px 0;
     box-sizing: border-box;
 }
 
@@ -34,6 +34,129 @@ body {
     width: 95%;
     max-width: 1400px;
 }
+
+/* 分屏滚动与视差 */
+html, body {
+    height: 100%;
+    width: 100%;
+    overflow: hidden; /* 禁止原生滚动 */
+    overscroll-behavior: none; /* 禁止触底反弹 */
+}
+
+.scroll-container {
+    height: 100vh;
+    width: 100vw;
+    transition: transform 300ms ease-in-out; /* 300ms 平滑过渡 */
+    will-change: transform;
+}
+
+.page {
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+}
+
+/* Page 1: 抽奖页 */
+#page-draw .container {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: 100%;
+    padding: 4vh 2vw; /* 增加垂直内边距 */
+    box-sizing: border-box;
+    position: relative;
+}
+
+#page-draw header {
+    flex: 0 0 auto;
+    margin-bottom: 2vh; /* 动态间距 */
+    text-align: center;
+    z-index: 10;
+}
+
+#page-draw header h1 {
+    margin-bottom: 0;
+    font-size: clamp(2rem, 5vh, 4rem);
+    line-height: 1.2;
+}
+
+.machine-body-bottom {
+    flex: 0 0 auto;
+    margin-top: 2vh; /* 动态间距 */
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 15px;
+    z-index: 10;
+}
+
+.machines-container {
+    flex: 1 1 auto;
+    width: 100%;
+    /* height: 100%;  removed to allow flex to calculate height */
+    min-height: 0; /* crucial for flex child to shrink properly */
+    overflow: hidden;
+    margin: 0;
+    position: relative; /* 改为相对定位，内部绝对定位 */
+}
+
+.big-slot-machine {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%); /* 初始居中 */
+    transform-origin: center center;
+    max-width: none;
+    margin: 0;
+    width: max-content;
+    height: max-content;
+}
+
+/* 移除旧的响应式 scale，统一使用 JS 计算 */
+@media (max-width: 768px) {
+    .machine-container {
+        transform: none;
+    }
+}
+
+/* Page 2: 中奖名单页 */
+#page-winners {
+    /* 中奖名单页可以有自己的布局 */
+}
+
+.winners-section {
+    height: 80vh; /* 限制高度以便内部滚动 */
+    display: flex;
+    flex-direction: column;
+    background: rgba(0, 0, 0, 0.3);
+    border-radius: 20px;
+    padding: 20px;
+    margin-top: 5vh;
+}
+
+#winners-list {
+    flex: 1;
+    overflow-y: auto; /* 内部滚动 */
+    padding-right: 10px;
+}
+
+/* 响应式调整 */
+@media (max-width: 768px) {
+    header h1 {
+        font-size: 8vw; /* 使用 viewport 单位 */
+    }
+    .machine-container {
+        transform: scale(0.8);
+    }
+}
+
 
 header h1 {
     color: var(--secondary-color);
@@ -44,17 +167,48 @@ header h1 {
 
 .sidebar-toggle {
     position: fixed;
-    top: 18px;
-    left: 18px;
+    top: 10px;
+    left: 10px;
     z-index: 3001;
     background: linear-gradient(180deg, #ffd740 0%, #f9a825 100%);
     border: none;
-    padding: 10px 14px;
+    padding: clamp(8px, 1.6vh, 10px) clamp(10px, 1.8vw, 14px);
     border-radius: 10px;
     cursor: pointer;
     font-weight: 800;
     color: #3e2723;
     box-shadow: 0 8px 18px rgba(0,0,0,0.35);
+    opacity: 0;
+    transform: translateY(-140%);
+    pointer-events: none;
+    transition: transform 220ms cubic-bezier(0.2, 0.9, 0.2, 1), opacity 220ms ease;
+}
+
+.sidebar-toggle.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+
+.settings-hotspot {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 90px;
+    height: 90px;
+    z-index: 3000;
+    background: transparent;
+}
+
+@media (hover: none) {
+    .sidebar-toggle {
+        opacity: 1;
+        transform: translateY(0);
+        pointer-events: auto;
+    }
+    .settings-hotspot {
+        display: none;
+    }
 }
 
 .sidebar {
@@ -231,14 +385,7 @@ select {
 }
 
 /* ... existing code ... */
-.machines-container {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 18px;
-    justify-content: center;
-    align-items: flex-start;
-    margin: 10px auto 0 auto;
-}
+/* .machines-container definition moved to top */
 
 .big-slot-machine {
     display: inline-block;
@@ -374,31 +521,25 @@ select {
 }
 
 
-.machine-body-bottom {
-    margin-top: 24px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 15px;
-}
+/* .machine-body-bottom definition moved to top */
 
 /* .current-prize-display removed */
 
 .spin-button {
     background: linear-gradient(180deg, #ffd740 0%, #f9a825 100%);
     border: none;
-    padding: 15px 50px;
-    font-size: 2rem;
+    padding: clamp(10px, 2vh, 15px) clamp(22px, 4.8vw, 50px);
+    font-size: clamp(1.2rem, 2.6vw, 2rem);
     font-weight: bold;
     color: #3e2723;
-    border-radius: 50px;
+    border-radius: clamp(26px, 6vw, 50px);
     cursor: pointer;
     box-shadow: 0 5px 0 #c17900, 0 10px 10px rgba(0,0,0,0.3);
     transition: all 0.1s;
     text-transform: uppercase;
     position: relative;
     z-index: 1103;
-    min-width: 300px; /* 增加最小宽度以容纳长奖项名 */
+    min-width: clamp(180px, 30vw, 300px);
 }
 
 .spin-button:active {
