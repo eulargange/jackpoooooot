@@ -1,2 +1,0 @@
-let prizes = [];
-const participants = [];

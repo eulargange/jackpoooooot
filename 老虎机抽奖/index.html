@@ -30,6 +30,21 @@
             </div>
 
             <div class="config-group">
+                <h3>💾 进度管理</h3>
+                <div class="button-group">
+                    <button id="export-btn" class="sidebar-btn">📤 导出进度</button>
+                    <label for="import-json" class="sidebar-btn custom-file-upload"
+                        style="text-align:center; margin-top:5px;">
+                        📥 导入进度
+                    </label>
+                    <input type="file" id="import-json" accept=".json" style="display:none;" />
+                </div>
+                <div class="sidebar-hint">
+                    可将当前中奖名单和剩余名额导出，在新电脑上导入以继续抽奖。
+                </div>
+            </div>
+
+            <div class="config-group">
                 <h3>🎁 奖项设置</h3>
                 <label for="prize-selector">选择奖项：</label>
                 <select id="prize-selector"></select>
@@ -40,7 +55,7 @@
 
             <div class="config-group">
                 <h3>🎰 多老虎机</h3>
-                <label for="machine-count">并排老虎机数量：</label>
+                <label for="machine-count">同时抽取数量：</label>
                 <input type="number" id="machine-count" value="3" min="1" max="5" step="1">
                 <label for="spin-duration" style="margin-top: 10px;">动画时长(秒)：</label>
                 <input type="number" id="spin-duration" value="5" min="2" max="20" step="1">
@@ -55,12 +70,6 @@
         <header>
             <h1>🎉 标定你的幸运 🎉</h1>
         </header>
-
-        <div class="status-bar">
-            <div><span id="current-prize-name">-</span></div>
-            <!-- <div>剩余名额-<span id="prize-count-info">0</span></div> -->
-            <!-- <div>奖池人数-<span id="pool-count-info">0</span></div> -->
-        </div>
 
         <div id="machines-container" class="machines-container" data-count="0"></div>
 
@@ -84,7 +93,7 @@
         </div>
     </div>
 
-    <script src="data.js"></script>
+    <!-- <script src="data.js"></script> -->
     <script src="script.js"></script>
 </body>
 

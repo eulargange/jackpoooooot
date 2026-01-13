@@ -1,0 +1,149 @@
+param(
+  [int]$Port = 8099
+)
+
+$ErrorActionPreference = 'Stop'
+
+$BaseDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$CRLF = [string][char]13 + [string][char]10
+
+function Get-ContentType([string]$Path) {
+  $ext = [System.IO.Path]::GetExtension($Path).ToLowerInvariant()
+  switch ($ext) {
+    '.html' { 'text/html; charset=utf-8' }
+    '.htm'  { 'text/html; charset=utf-8' }
+    '.css'  { 'text/css; charset=utf-8' }
+    '.js'   { 'application/javascript; charset=utf-8' }
+    '.json' { 'application/json; charset=utf-8' }
+    '.svg'  { 'image/svg+xml' }
+    '.png'  { 'image/png' }
+    '.jpg'  { 'image/jpeg' }
+    '.jpeg' { 'image/jpeg' }
+    '.gif'  { 'image/gif' }
+    '.ico'  { 'image/x-icon' }
+    '.txt'  { 'text/plain; charset=utf-8' }
+    default { 'application/octet-stream' }
+  }
+}
+
+function Write-Response([System.Net.Sockets.NetworkStream]$Stream, [int]$StatusCode, [string]$StatusText, [string]$ContentType, [byte[]]$BodyBytes) {
+  $headers = @(
+    ('HTTP/1.1 ' + $StatusCode + ' ' + $StatusText)
+    ('Date: ' + [DateTime]::UtcNow.ToString('r'))
+    'Server: local-static-ps'
+    'Connection: close'
+    ('Content-Type: ' + $ContentType)
+    ('Content-Length: ' + $BodyBytes.Length)
+    ''
+    ''
+  ) -join $CRLF
+
+  $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($headers)
+  $Stream.Write($headerBytes, 0, $headerBytes.Length)
+  if ($BodyBytes.Length -gt 0) {
+    $Stream.Write($BodyBytes, 0, $BodyBytes.Length)
+  }
+}
+
+function Normalize-RequestPath([string]$RawTarget) {
+  if ([string]::IsNullOrWhiteSpace($RawTarget)) { return '/' }
+  $target = $RawTarget.Trim()
+  $q = $target.IndexOf('?')
+  if ($q -ge 0) { $target = $target.Substring(0, $q) }
+  if ($target -eq '') { $target = '/' }
+  try {
+    return [System.Uri]::UnescapeDataString($target)
+  } catch {
+    return $target
+  }
+}
+
+function Resolve-LocalPath([string]$RequestPath) {
+  $p = $RequestPath
+  if ($p.StartsWith('/')) { $p = $p.Substring(1) }
+  $p = $p.Replace([char]'/', [System.IO.Path]::DirectorySeparatorChar)
+  if ($p -eq '') { $p = 'index.html' }
+  if ($p.Contains('..')) { return $null }
+  $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($BaseDir, $p))
+  $baseFull = [System.IO.Path]::GetFullPath($BaseDir)
+  if (-not $full.StartsWith($baseFull, [System.StringComparison]::OrdinalIgnoreCase)) { return $null }
+  if (Test-Path -LiteralPath $full -PathType Container) {
+    $full = [System.IO.Path]::Combine($full, 'index.html')
+  }
+  return $full
+}
+
+function Read-RequestLine([System.IO.Stream]$Stream) {
+  $buffer = New-Object byte[] 4096
+  $sb = New-Object System.Text.StringBuilder
+  while ($true) {
+    $read = $Stream.Read($buffer, 0, $buffer.Length)
+    if ($read -le 0) { break }
+    $chunk = [System.Text.Encoding]::ASCII.GetString($buffer, 0, $read)
+    [void]$sb.Append($chunk)
+    if ($sb.ToString().Contains($CRLF)) { break }
+    if ($sb.Length -gt 8192) { break }
+  }
+  $text = $sb.ToString()
+  $idx = $text.IndexOf($CRLF)
+  if ($idx -lt 0) { return $null }
+  return $text.Substring(0, $idx)
+}
+
+$listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
+$listener.Start()
+
+$url = 'http://localhost:' + $Port + '/'
+Write-Host ('Server running at: ' + $url)
+Write-Host 'Keep this window open. Close to stop.'
+
+try {
+  Start-Process $url | Out-Null
+} catch {}
+
+try {
+  while ($true) {
+    $client = $listener.AcceptTcpClient()
+    try {
+      $stream = $client.GetStream()
+      $requestLine = Read-RequestLine $stream
+      if (-not $requestLine) {
+        Write-Response $stream 400 'Bad Request' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Bad Request'))
+        continue
+      }
+
+      $parts = $requestLine.Split(' ')
+      if ($parts.Length -lt 2) {
+        Write-Response $stream 400 'Bad Request' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Bad Request'))
+        continue
+      }
+
+      $method = $parts[0].ToUpperInvariant()
+      $rawTarget = $parts[1]
+      if ($method -ne 'GET' -and $method -ne 'HEAD') {
+        Write-Response $stream 405 'Method Not Allowed' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Method Not Allowed'))
+        continue
+      }
+
+      $requestPath = Normalize-RequestPath $rawTarget
+      $localPath = Resolve-LocalPath $requestPath
+      if (-not $localPath) {
+        Write-Response $stream 403 'Forbidden' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Forbidden'))
+        continue
+      }
+
+      if (-not (Test-Path -LiteralPath $localPath -PathType Leaf)) {
+        Write-Response $stream 404 'Not Found' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Not Found'))
+        continue
+      }
+
+      $contentType = Get-ContentType $localPath
+      $body = if ($method -eq 'HEAD') { New-Object byte[] 0 } else { [System.IO.File]::ReadAllBytes($localPath) }
+      Write-Response $stream 200 'OK' $contentType $body
+    } finally {
+      $client.Close()
+    }
+  }
+} finally {
+  $listener.Stop()
+}

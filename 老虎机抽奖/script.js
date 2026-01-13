@@ -1,8 +1,15 @@
 (function () {
     const REEL_COUNT = 8;
     const MAIN_REPEAT = 36;
-    const MAIN_ITEM_HEIGHT = 120;
+    const MAIN_ITEM_HEIGHT = 156;
     const CHAR_SET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    
+    // 状态持久化 Key
+    const STORAGE_KEY_PRIZES = "lottery_prizes_v1";
+    const STORAGE_KEY_WINNERS = "lottery_winners_v1";
+    // const STORAGE_KEY_PARTICIPANTS = "lottery_participants_v1"; // 可选：如果需要持久化名单
+
+    let prizes = []; // 替代原 data.js 中的全局变量
 
     const sidebarToggle = document.getElementById("sidebar-toggle");
     const sidebar = document.getElementById("sidebar");
@@ -14,8 +21,10 @@
     const machineCountInput = document.getElementById("machine-count");
     const spinDurationInput = document.getElementById("spin-duration");
     const sidebarPrizeLeft = document.getElementById("sidebar-prize-left");
+    const exportBtn = document.getElementById("export-btn");
+    const importInput = document.getElementById("import-json");
 
-    const currentPrizeName = document.getElementById("current-prize-name");
+    // const currentPrizeName = document.getElementById("current-prize-name"); // 已移除
     const prizeCountInfo = document.getElementById("prize-count-info");
     const poolCountInfo = document.getElementById("pool-count-info");
 
@@ -31,11 +40,45 @@
     const state = {
         currentPrizeIndex: 0,
         participants: [],
+        winners: [], // 新增：中奖名单记录
         isSpinning: false,
         machineCount: 3,
         spinDuration: 5,
         machines: [],
     };
+
+    function saveWinners() {
+        try {
+            localStorage.setItem(STORAGE_KEY_WINNERS, JSON.stringify(state.winners));
+        } catch (e) {
+            console.error("保存中奖名单失败", e);
+        }
+    }
+
+    function loadWinners() {
+        try {
+            const saved = localStorage.getItem(STORAGE_KEY_WINNERS);
+            if (saved) {
+                state.winners = JSON.parse(saved);
+                // 恢复 UI
+                // 注意：这里需要按时间倒序或者保持原序，原 UI 是 prepend，所以如果要保持顺序，应该倒序遍历或者清空重绘
+                // 简单起见，我们假设 winners 存的是追加顺序，恢复时也按这个顺序 addWinnerToUI (会变成倒序显示)
+                // 或者直接重绘
+                renderWinnersUI();
+            }
+        } catch (e) {
+            console.error("读取中奖名单失败", e);
+        }
+    }
+    
+    function renderWinnersUI() {
+        winnersList.innerHTML = "";
+        state.winners.forEach(w => {
+            // 注意 w 结构可能是 {winner: {...}, prizeName: "..."}
+            // 我们需要确保存的时候存对了结构
+            addWinnerToUI(w.winner, w.prizeName, false);
+        });
+    }
 
     function clampInt(value, min, max, fallback) {
         const num = Number.parseInt(String(value), 10);
@@ -61,20 +104,107 @@
         return upper.padStart(8, "0");
     }
 
+    function saveState() {
+        try {
+            localStorage.setItem(STORAGE_KEY_PRIZES, JSON.stringify(prizes));
+        } catch (e) {
+            console.error("保存状态失败", e);
+        }
+    }
+
+    function loadState() {
+        try {
+            const savedPrizes = localStorage.getItem(STORAGE_KEY_PRIZES);
+            if (savedPrizes) {
+                return JSON.parse(savedPrizes);
+            }
+        } catch (e) {
+            console.error("读取状态失败", e);
+        }
+        return null;
+    }
+
     async function loadPrizeConfig() {
-        const res = await fetch(`./prizes.json?v=${Date.now()}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(`prizes.json 加载失败：${res.status}`);
-        const data = await res.json();
-        if (!Array.isArray(data)) throw new Error("prizes.json 必须是数组");
-        const parsed = data
-            .map((p, idx) => ({
-                id: Number.isFinite(Number(p?.id)) ? Number(p.id) : idx + 1,
-                name: String(p?.name ?? "").trim(),
-                count: Number.isFinite(Number(p?.count)) ? Number(p.count) : 0,
-            }))
-            .filter((p) => p.name);
-        if (parsed.length === 0) throw new Error("prizes.json 未配置任何奖项");
-        prizes = parsed;
+        let loadedPrizes = [];
+        let isFromJSON = false;
+
+        // 1. 尝试 Fetch JSON (作为主要数据源)
+        try {
+            const res = await fetch(`./prizes.json?v=${Date.now()}`, { cache: "no-store" });
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data)) {
+                     loadedPrizes = data
+                        .map((p, idx) => ({
+                            id: Number.isFinite(Number(p?.id)) ? Number(p.id) : idx + 1,
+                            name: String(p?.name ?? "").trim(),
+                            count: Number.isFinite(Number(p?.count)) ? Number(p.count) : 0,
+                        }))
+                        .filter((p) => p.name);
+                     isFromJSON = true;
+                }
+            }
+        } catch (e) {
+            console.warn("prizes.json 加载失败，尝试使用本地存储", e);
+            if (window.location.protocol === 'file:') {
+                console.warn("提示：直接双击 index.html 可能会导致无法读取配置文件，建议使用 start_server.ps1 启动");
+            }
+        }
+
+        // 2. 如果 Fetch 失败，尝试 LocalStorage (离线 Fallback)
+        if (loadedPrizes.length === 0) {
+            const localPrizes = loadState();
+            if (localPrizes && Array.isArray(localPrizes)) {
+                loadedPrizes = localPrizes;
+                console.log("使用本地缓存的奖项配置");
+            }
+        }
+
+        if (loadedPrizes.length === 0) {
+            let msg = "未找到任何奖项配置";
+            if (window.location.protocol === 'file:') {
+                msg += "\n\n提示：直接双击打开可能导致读取失败。\n请尝试运行 start_server.ps1 启动服务，\n或者先在设置中导入之前的进度文件。";
+            }
+            throw new Error(msg);
+        }
+
+        // 3. 根据 state.winners 计算剩余名额 (仅当数据来自 JSON 时)
+        if (isFromJSON) {
+            // 统计已中奖情况 (优先匹配 ID，降级匹配 Name)
+            const wonCountsById = {};
+            const wonCountsByName = {};
+            
+            state.winners.forEach(w => {
+                if (w.prizeId) {
+                    wonCountsById[w.prizeId] = (wonCountsById[w.prizeId] || 0) + 1;
+                }
+                if (w.prizeName) {
+                    wonCountsByName[w.prizeName] = (wonCountsByName[w.prizeName] || 0) + 1;
+                }
+            });
+    
+            prizes = loadedPrizes.map(p => {
+                let won = 0;
+                // 尝试通过 ID 匹配
+                if (wonCountsById[p.id] !== undefined) {
+                    won = wonCountsById[p.id];
+                } 
+                // 如果没 ID 记录（旧数据），尝试通过 Name 匹配
+                else if (wonCountsByName[p.name] !== undefined) {
+                    won = wonCountsByName[p.name];
+                }
+                
+                return {
+                    ...p,
+                    count: Math.max(0, p.count - won),
+                    _originalCount: p.count // 仅供调试
+                };
+            });
+            saveState(); // 保存计算后的结果作为离线副本
+        } else {
+            // 如果来自 LocalStorage，直接使用
+            prizes = loadedPrizes;
+        }
     }
 
     function initPrizeSelector() {
@@ -94,7 +224,7 @@
 
     function updateStatus() {
         const prize = getCurrentPrize();
-        currentPrizeName.textContent = prize?.name ?? "-";
+        // currentPrizeName.textContent = prize?.name ?? "-"; // 已移除
         if (prizeCountInfo) prizeCountInfo.textContent = String(prize?.count ?? 0);
         sidebarPrizeLeft.textContent = String(prize?.count ?? 0);
         if (poolCountInfo) poolCountInfo.textContent = String(state.participants.length);
@@ -114,7 +244,7 @@
             return;
         }
         actionBtn.disabled = false;
-        actionBtn.textContent = "抽取";
+        actionBtn.textContent = `抽取 ${prize.name}`;
     }
 
     function buildRowsHtml(rowCount) {
@@ -203,19 +333,44 @@
     function spinMachine(machine, winner, machineIndex) {
         const displayId = normalizeIdTo8(winner.id);
         const targetChars = displayId.split("");
-        const baseDuration = state.spinDuration * 1000;
+        // 基础动画时长
+        const baseDuration = Math.max(2000, state.spinDuration * 1000 - 3000); 
 
         const targetPositions = [];
         const durations = [];
-        const delays = [];
+        const delays = []; // 这里的 delays 仅用于 CSS transition-delay (如果有) 或者 setTimeout 启动延迟，现在我们希望它是 0
 
         const itemHeight = machine.mainReels[0] ? getReelItemHeight(machine.mainReels[0]) : MAIN_ITEM_HEIGHT;
+
+        // 计算机器级别的额外时长（实现逐个拉开差距）
+        const minMachineExtra = 300;
+        const maxMachineExtra = 3000;
+        let machineExtraTime = 0;
+        
+        if (state.machines.length > 1 && machineIndex > 0) {
+            const count = state.machines.length - 1;
+            const progress = (machineIndex - 1) / (count - 1 || 1);
+            machineExtraTime = minMachineExtra + progress * (maxMachineExtra - minMachineExtra);
+        }
 
         machine.mainReels.forEach((reel, reelIndex) => {
             const container = reel.querySelector(".reel-container");
             const currentCount = container.querySelectorAll(".reel-item").length;
+            
+            // 计算当前字轮的总时长
+            // 基础时长 + 机器级差异 + 字轮级差异
+            const reelExtraTime = reelIndex * 600;
+            const totalDuration = baseDuration + machineExtraTime + reelExtraTime;
+            
+            durations[reelIndex] = totalDuration;
+
+            // 根据时长动态计算转动距离，保证转速大致恒定
+            // 假设平均每个字符转动耗时 15ms (速度很快)
+            // 另外加上一点基础长度防止过短
+            const speedFactor = 15; 
+            const spinLength = Math.max(50, Math.floor(totalDuration / speedFactor));
+
             const fragment = document.createDocumentFragment();
-            const spinLength = Math.max(18, state.spinDuration * 10) + reelIndex * 5 + machineIndex * 3;
 
             for (let i = 0; i < spinLength; i++) {
                 const div = document.createElement("div");
@@ -233,46 +388,148 @@
 
             const targetIndex = currentCount + spinLength;
             targetPositions[reelIndex] = -(targetIndex * itemHeight);
-
-            delays[reelIndex] = reelIndex * 100 + machineIndex * 150;
-            durations[reelIndex] = baseDuration + reelIndex * 150;
+            
+            // 所有轮子同时启动，延迟为 0 (或极小随机值避免完全同步的机械感)
+            delays[reelIndex] = 50; 
         });
 
         machine.mainReels.forEach((reel, reelIndex) => {
-            reel.offsetHeight;
+            reel.offsetHeight; // 触发重绘
             window.setTimeout(() => {
-                reel.style.transition = `transform ${durations[reelIndex]}ms cubic-bezier(0.18, 0.92, 0.22, 1)`;
+                // 使用 ease-out 确保最后是慢慢停下
+                reel.style.transition = `transform ${durations[reelIndex]}ms cubic-bezier(0.15, 0.9, 0.25, 1)`;
                 reel.style.transform = `translateY(${targetPositions[reelIndex]}px)`;
             }, delays[reelIndex]);
         });
 
-        const totalTime = Math.max(...durations.map((d, i) => d + delays[i]));
-        return new Promise((resolve) => window.setTimeout(resolve, totalTime + 300));
+        const totalTime = Math.max(...durations);
+        return new Promise((resolve) => window.setTimeout(resolve, totalTime + 500));
     }
 
-    function addWinnerToUI(winner, prizeName) {
+    function cleanupMachine(machine) {
+        if (!machine || !machine.mainReels) return;
+        machine.mainReels.forEach((reel) => {
+            const container = reel.querySelector(".reel-container");
+            if (!container) return;
+            
+            // 获取当前显示的字符（最后一个）
+            const items = container.querySelectorAll(".reel-item");
+            if (items.length === 0) return;
+            const lastItem = items[items.length - 1];
+            const lastChar = lastItem.textContent;
+
+            // 重置 DOM：只保留一个显示字符
+            container.innerHTML = "";
+            const div = document.createElement("div");
+            div.className = "reel-item";
+            div.textContent = lastChar;
+            container.appendChild(div);
+
+            // 重置 transform
+            reel.style.transition = "none";
+            reel.style.transform = "translateY(0)";
+        });
+    }
+
+    function addWinnerToUI(winner, prizeName, animate = true) {
+        // 查找或创建分组容器
+        // 使用 CSS.escape 处理 prizeName 中可能含有的特殊字符
+        const safeName = prizeName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, "_");
+        let group = document.getElementById(`prize-group-${safeName}`);
+        
+        if (!group) {
+            // 计算 order
+            const prizeIndex = prizes.findIndex(p => p.name === prizeName);
+            const order = prizeIndex >= 0 ? prizeIndex : 9999;
+            
+            group = document.createElement("div");
+            group.id = `prize-group-${safeName}`;
+            group.className = "prize-group";
+            group.style.order = String(order);
+            
+            const title = document.createElement("div");
+            title.className = "prize-group-title";
+            title.textContent = prizeName;
+            
+            const content = document.createElement("div");
+            content.className = "prize-group-content";
+            
+            group.appendChild(title);
+            group.appendChild(content);
+            winnersList.appendChild(group);
+        }
+        
+        const contentContainer = group.querySelector(".prize-group-content");
+
         const div = document.createElement("div");
         div.className = "winner-card";
-        div.innerHTML = `<b>${winner.name}</b> <small>(${winner.id})</small> <span class="badge">${prizeName}</span>`;
-        winnersList.prepend(div);
+        if (!animate) {
+            div.style.animation = "none";
+        }
+        
+        const b = document.createElement("b");
+        b.textContent = winner.name;
+        
+        const small = document.createElement("small");
+        small.textContent = ` (${winner.id}) `;
+        
+        // 分组后 badge 可能不需要了，或者保留作为装饰？
+        // 既然已经有大标题了，每个卡片上再写奖项名有点冗余。
+        // 但为了信息完整，保留 badge 也可以，或者去掉。
+        // 用户没说去掉，我们先保留，或者改成“第x位”？不，还是保留奖项名吧，或者去掉。
+        // 为了界面清爽，去掉 badge (因为已经在分组标题下了)。
+        // const span = document.createElement("span");
+        // span.className = "badge";
+        // span.textContent = prizeName;
+        
+        div.appendChild(b);
+        div.appendChild(small);
+        // div.appendChild(span);
+        
+        contentContainer.prepend(div);
     }
 
     function showWinnersModal(winners, prizeName) {
+        // 安全修复：清空并使用 textContent
+        modalWinner.textContent = "";
+        
         if (winners.length === 1) {
             const w = winners[0];
-            modalWinner.innerHTML = `<div class="winner-id">${w.id}</div><div class="winner-name-text">${w.name}</div>`;
+            const divId = document.createElement("div");
+            divId.className = "winner-id";
+            divId.textContent = w.id;
+            
+            const divName = document.createElement("div");
+            divName.className = "winner-name-text";
+            divName.textContent = w.name;
+            
+            modalWinner.appendChild(divId);
+            modalWinner.appendChild(divName);
+            
             modalPrize.textContent = prizeName;
         } else {
-            const html = winners
-                .map(
-                    (w) =>
-                        `<div class="winner-card" style="animation:none; margin:6px;">` +
-                        `<div style="font-size:0.9rem; color:#666; margin-bottom:4px;">${w.id}</div>` +
-                        `<div style="font-weight:900; font-size:1.2rem;">${w.name}</div>` +
-                        `</div>`
-                )
-                .join("");
-            modalWinner.innerHTML = `<div style="display:flex; flex-wrap:wrap; justify-content:center; max-height:320px; overflow:auto; padding:4px;">${html}</div>`;
+            const container = document.createElement("div");
+            container.style.cssText = "display:flex; flex-wrap:wrap; justify-content:center; max-height:320px; overflow:auto; padding:4px;";
+            
+            winners.forEach(w => {
+                const card = document.createElement("div");
+                card.className = "winner-card";
+                card.style.cssText = "animation:none; margin:6px;";
+                
+                const divId = document.createElement("div");
+                divId.style.cssText = "font-size:0.9rem; color:#666; margin-bottom:4px;";
+                divId.textContent = w.id;
+                
+                const divName = document.createElement("div");
+                divName.style.cssText = "font-weight:900; font-size:1.2rem;";
+                divName.textContent = w.name;
+                
+                card.appendChild(divId);
+                card.appendChild(divName);
+                container.appendChild(card);
+            });
+            
+            modalWinner.appendChild(container);
             modalPrize.textContent = `${prizeName}（${winners.length}人）`;
         }
         modal.classList.remove("hidden");
@@ -303,22 +560,55 @@
         actionBtn.textContent = "抽奖中...";
 
         const winners = pickWinners(count);
+        
+        // 使用 map 创建所有 promise，但 spinMachine 内部利用 machineIndex 实现相位差
+        // 这里不需要额外的 await sleep，因为 spinMachine 内部已经根据 idx 计算了 delays
         await Promise.all(winners.map((w, idx) => spinMachine(state.machines[idx], w, idx)));
 
+        // 抽奖结束后的数据处理
         const winnerIds = new Set(winners.map((w) => w.id));
         state.participants = state.participants.filter((p) => !winnerIds.has(p.id));
         prize.count -= winners.length;
 
-        winners.forEach((w) => addWinnerToUI(w, prize.name));
+        // 更新状态并保存
+        winners.forEach((w) => {
+            state.winners.push({ 
+                winner: w, 
+                prizeName: prize.name,
+                prizeId: prize.id // 新增：保存 ID 以便更精确地恢复
+            }); 
+            addWinnerToUI(w, prize.name, true);
+        });
+        saveState();   // 保存 prizes
+        saveWinners(); // 保存 winners
+
         showWinnersModal(winners, prize.name);
+        
+        // 清理 DOM 防止膨胀
+        state.machines.forEach(m => cleanupMachine(m));
 
         state.isSpinning = false;
         updateStatus();
     }
 
     function setupSidebar() {
-        sidebarToggle.addEventListener("click", () => sidebar.classList.add("open"));
+        sidebarToggle.addEventListener("click", (e) => {
+            e.stopPropagation(); // 阻止冒泡，防止触发 document 点击
+            sidebar.classList.add("open");
+        });
         sidebarClose.addEventListener("click", () => sidebar.classList.remove("open"));
+        
+        // 点击侧边栏内部不关闭
+        sidebar.addEventListener("click", (e) => {
+            e.stopPropagation();
+        });
+
+        // 点击页面其他区域关闭侧边栏
+        document.addEventListener("click", (e) => {
+            if (sidebar.classList.contains("open") && e.target !== sidebarToggle) {
+                sidebar.classList.remove("open");
+            }
+        });
     }
 
     function setupEvents() {
@@ -374,6 +664,80 @@
             reader.readAsArrayBuffer(file);
         });
 
+    // 增加空值检查，防止 HTML 结构不匹配时报错
+    if (exportBtn) {
+        exportBtn.addEventListener("click", () => {
+            const data = {
+                timestamp: Date.now(),
+                prizes: prizes,
+                winners: state.winners,
+                participants: state.participants,
+                settings: {
+                    machineCount: state.machineCount,
+                    spinDuration: state.spinDuration
+                }
+            };
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `lottery_backup_${new Date().toISOString().slice(0,10).replace(/-/g,"")}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        });
+    }
+
+    if (importInput) {
+        importInput.addEventListener("change", (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = (evt) => {
+                try {
+                    const data = JSON.parse(evt.target.result);
+                    if (!data.prizes || !Array.isArray(data.winners)) {
+                        throw new Error("无效的进度文件");
+                    }
+
+                    if (confirm(`确认导入进度？\n这将覆盖当前状态！\n包含 ${data.winners.length} 条中奖记录，${data.participants?.length || 0} 名参与者。`)) {
+                        // 恢复数据
+                        prizes = data.prizes;
+                        state.winners = data.winners;
+                        if (Array.isArray(data.participants)) {
+                            state.participants = data.participants;
+                        }
+                        if (data.settings) {
+                            state.machineCount = data.settings.machineCount || 3;
+                            state.spinDuration = data.settings.spinDuration || 5;
+                            machineCountInput.value = String(state.machineCount);
+                            spinDurationInput.value = String(state.spinDuration);
+                        }
+
+                        // 保存到本地
+                        saveState();
+                        saveWinners();
+
+                        // 刷新 UI
+                        renderWinnersUI();
+                        initPrizeSelector();
+                        renderMachines(state.machineCount);
+                        updateStatus();
+                        
+                        window.alert("导入成功！");
+                    }
+                } catch (err) {
+                    window.alert("导入失败：" + err.message);
+                }
+                // 清空 input 允许重复选择同一文件
+                e.target.value = "";
+            };
+            reader.readAsText(file);
+        });
+    }
+
         actionBtn.addEventListener("click", startDraw);
         closeModalBtn.addEventListener("click", () => {
             hideModal();
@@ -394,8 +758,22 @@
             window.alert(err instanceof Error ? err.message : "奖项配置加载失败");
         }
 
+        // 尝试从 data.js 加载默认参与者
+        if (state.participants.length === 0 && typeof participants !== 'undefined' && Array.isArray(participants) && participants.length > 0) {
+            const parsed = participants.map((p) => ({
+                id: String(p.id ?? "").trim(),
+                name: String(p.name ?? "").trim(),
+            })).filter((p) => p.id && p.name);
+            
+            if (parsed.length > 0) {
+                state.participants = parsed;
+                console.log(`已加载默认名单：${state.participants.length} 人`);
+            }
+        }
+
         initPrizeSelector();
         renderMachines(state.machineCount);
+        loadWinners(); // 加载并显示历史中奖名单
         setupSidebar();
         setupEvents();
         updateStatus();

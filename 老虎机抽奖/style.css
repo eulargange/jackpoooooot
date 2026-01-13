@@ -46,7 +46,7 @@ header h1 {
     position: fixed;
     top: 18px;
     left: 18px;
-    z-index: 1101;
+    z-index: 3001;
     background: linear-gradient(180deg, #ffd740 0%, #f9a825 100%);
     border: none;
     padding: 10px 14px;
@@ -67,7 +67,7 @@ header h1 {
         linear-gradient(180deg, rgba(255,255,255,0.06) 0%, rgba(0,0,0,0.20) 100%),
         linear-gradient(180deg, var(--cabinet-red) 0%, var(--cabinet-red-dark) 100%);
     box-shadow: 2px 0 18px rgba(0,0,0,0.55);
-    z-index: 1102;
+    z-index: 3002;
     transition: left 0.25s ease;
     padding: 18px;
     box-sizing: border-box;
@@ -169,10 +169,33 @@ header h1 {
 }
 
 .file-name-display {
-    margin-top: 10px;
-    font-size: 0.85rem;
+    margin-top: 5px;
+    font-size: 0.8rem;
     color: rgba(251, 192, 45, 0.9);
     word-break: break-all;
+}
+
+.sidebar-btn {
+    width: 100%;
+    padding: 8px 12px;
+    background-color: #3498db;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.9rem;
+    margin-top: 5px;
+    display: inline-block;
+}
+
+.sidebar-btn:hover {
+    background-color: #2980b9;
+}
+
+.button-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
 }
 
 .sidebar-hint {
@@ -258,15 +281,15 @@ select {
 
 .reel-frame-grid {
     display: grid;
-    grid-template-columns: repeat(8, 80px);
-    grid-auto-rows: 120px;
-    gap: 8px;
+    grid-template-columns: repeat(8, 104px);
+    grid-auto-rows: 156px;
+    gap: 10px;
     justify-content: center;
     background:
         linear-gradient(180deg, rgba(255,255,255,0.06) 0%, rgba(0,0,0,0.30) 100%),
         #050505;
-    padding: 10px;
-    border-radius: 14px;
+    padding: 14px;
+    border-radius: 18px;
     box-shadow:
         inset 0 0 22px rgba(0,0,0,0.95),
         0 4px 14px rgba(0,0,0,0.35);
@@ -279,7 +302,7 @@ select {
     top: 50%;
     left: -5px;
     right: -5px;
-    height: 2px;
+    height: 3px;
     background: rgba(255, 0, 0, 0.5);
     transform: translateY(-50%);
     box-shadow: 0 0 5px red;
@@ -288,10 +311,10 @@ select {
 }
 
 .reel-window {
-    width: 80px;
-    height: 120px;
+    width: 104px;
+    height: 156px;
     background: var(--reel-bg);
-    border-radius: 8px;
+    border-radius: 10px;
     overflow: hidden;
     position: relative;
     box-shadow:
@@ -301,9 +324,9 @@ select {
 }
 
 .reel-item {
-    height: 120px;
-    line-height: 120px;
-    font-size: 3.5rem;
+    height: 156px;
+    line-height: 156px;
+    font-size: 4.5rem;
     font-weight: bold;
     color: var(--reel-text);
     border-bottom: 1px solid #eee;
@@ -318,42 +341,48 @@ select {
 /* 适配小屏幕 */
 @media (max-width: 1400px) {
     .reel-frame-grid {
-        grid-template-columns: repeat(8, 60px);
-        grid-auto-rows: 90px;
-        gap: 6px;
+        grid-template-columns: repeat(8, 78px);
+        grid-auto-rows: 117px;
+        gap: 8px;
     }
     .reel-window {
-        width: 60px;
-        height: 90px;
+        width: 78px;
+        height: 117px;
     }
     .reel-item {
-        height: 90px;
-        line-height: 90px;
-        font-size: 2.8rem;
+        height: 117px;
+        line-height: 117px;
+        font-size: 3.6rem;
     }
 }
 
 @media (max-width: 1000px) {
     .reel-frame-grid {
-        grid-template-columns: repeat(8, 40px);
-        grid-auto-rows: 60px;
-        gap: 4px;
+        grid-template-columns: repeat(8, 52px);
+        grid-auto-rows: 78px;
+        gap: 5px;
     }
     .reel-window {
-        width: 40px;
-        height: 60px;
+        width: 52px;
+        height: 78px;
     }
     .reel-item {
-        height: 60px;
-        line-height: 60px;
-        font-size: 1.8rem;
+        height: 78px;
+        line-height: 78px;
+        font-size: 2.3rem;
     }
 }
 
 
 .machine-body-bottom {
-    margin-top: 14px;
+    margin-top: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 15px;
 }
+
+/* .current-prize-display removed */
 
 .spin-button {
     background: linear-gradient(180deg, #ffd740 0%, #f9a825 100%);
@@ -367,6 +396,9 @@ select {
     box-shadow: 0 5px 0 #c17900, 0 10px 10px rgba(0,0,0,0.3);
     transition: all 0.1s;
     text-transform: uppercase;
+    position: relative;
+    z-index: 1103;
+    min-width: 300px; /* 增加最小宽度以容纳长奖项名 */
 }
 
 .spin-button:active {
@@ -397,10 +429,35 @@ select {
 
 #winners-list {
     display: flex;
+    flex-direction: column; /* 改为纵向排列分组 */
+    gap: 25px;
+    margin-top: 20px;
+}
+
+.prize-group {
+    width: 100%;
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 12px;
+    padding: 15px;
+    box-sizing: border-box;
+    border: 1px solid rgba(251, 192, 45, 0.15);
+}
+
+.prize-group-title {
+    color: var(--secondary-color);
+    font-size: 1.4rem;
+    margin: 0 0 15px 0;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.2);
+    text-align: left;
+    padding-left: 10px;
+}
+
+.prize-group-content {
+    display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 15px;
-    margin-top: 20px;
 }
 
 .winner-card {
@@ -434,7 +491,7 @@ select {
     display: flex;
     justify-content: center;
     align-items: center;
-    z-index: 1000;
+    z-index: 2000;
     opacity: 1;
     transition: opacity 0.3s;
 }
@@ -445,16 +502,16 @@ select {
 }
 
 .modal-content {
-    background: linear-gradient(135deg, #fff 0%, #f5f5f5 100%);
-    padding: 40px;
-    border-radius: 20px;
+    background: linear-gradient(135deg, #d32f2f 0%, #b71c1c 100%);
+    padding: 60px; /* 40px * 1.5 */
+    border-radius: 30px; /* 20px * 1.5 */
     text-align: center;
-    border: 5px solid var(--secondary-color);
-    box-shadow: 0 0 50px var(--secondary-color);
+    border: 8px solid var(--secondary-color); /* 5px * 1.5 ≈ 7.5 */
+    box-shadow: 0 0 80px rgba(211, 47, 47, 0.8); /* 50px * 1.5 */
     transform: scale(1);
     transition: transform 0.3s;
-    min-width: 400px;
-    max-width: 800px;
+    min-width: 600px; /* 400px * 1.5 */
+    max-width: 1200px; /* 800px * 1.5 */
 }
 
 .modal.hidden .modal-content {
@@ -463,50 +520,59 @@ select {
 
 .close-btn {
     position: absolute;
-    top: 15px;
-    right: 25px;
-    font-size: 2.5rem;
+    top: 20px;
+    right: 35px;
+    font-size: 3.5rem; /* 2.5rem * 1.4 */
     cursor: pointer;
-    color: #999;
+    color: rgba(255, 255, 255, 0.7);
     transition: color 0.2s;
 }
 
 .close-btn:hover {
-    color: var(--primary-color);
+    color: #fff;
+}
+
+#modal-title {
+    color: var(--secondary-color);
+    font-size: 4.5rem; /* 3rem * 1.5 */
+    margin-top: 0;
+    text-shadow: 3px 3px 6px rgba(0,0,0,0.5);
 }
 
 .winner-name {
-    font-size: 5rem;
-    color: var(--primary-color);
-    margin: 25px 0;
+    font-size: 7.5rem; /* 5rem * 1.5 */
+    color: #fff;
+    margin: 35px 0;
     font-weight: 900;
-    text-shadow: 2px 2px 0px rgba(0,0,0,0.1);
+    text-shadow: 0 6px 12px rgba(0,0,0,0.3);
     font-family: 'Segoe UI', sans-serif;
 }
 
 .prize-name {
-    font-size: 2rem;
-    color: #444;
+    font-size: 3rem; /* 2rem * 1.5 */
+    color: #3e2723;
     font-weight: bold;
-    margin-bottom: 20px;
-    background: #f0f0f0;
+    margin-bottom: 30px;
+    background: var(--secondary-color);
     display: inline-block;
-    padding: 5px 20px;
-    border-radius: 50px;
+    padding: 12px 45px;
+    border-radius: 75px;
+    box-shadow: 0 6px 9px rgba(0,0,0,0.2);
 }
 
 .winner-id {
-    font-size: 1.5rem;
-    color: #666;
-    margin-bottom: 5px;
+    font-size: 2.25rem; /* 1.5rem * 1.5 */
+    color: rgba(255, 255, 255, 0.9);
+    margin-bottom: 8px;
     font-family: 'Courier New', monospace;
-    letter-spacing: 2px;
+    letter-spacing: 3px;
 }
 
 .winner-name-text {
-    font-size: 3.5rem;
-    color: #333;
+    font-size: 5.25rem; /* 3.5rem * 1.5 */
+    color: #fff;
     font-weight: bold;
+    text-shadow: 0 3px 6px rgba(0,0,0,0.3);
 }
 
 @keyframes popIn {
