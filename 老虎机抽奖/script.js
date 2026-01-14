@@ -549,7 +549,7 @@
 
     function initRow(rowEl) {
         const mainReels = Array.from(rowEl.querySelectorAll(".main-reel"));
-        mainReels.forEach((reel) => fillReelStrip(reel, MAIN_REPEAT, "?"));
+        mainReels.forEach((reel) => fillReelStrip(reel, MAIN_REPEAT, randomChar()));
         return {
             root: rowEl,
             mainReels,
@@ -614,7 +614,7 @@
 
     function resetMainReels() {
         state.machines.forEach((m) => {
-            m.mainReels.forEach((reel) => fillReelStrip(reel, MAIN_REPEAT, "?"));
+            m.mainReels.forEach((reel) => fillReelStrip(reel, MAIN_REPEAT, randomChar()));
         });
     }
 
@@ -662,6 +662,18 @@
 
         machine.mainReels.forEach((reel, reelIndex) => {
             const container = reel.querySelector(".reel-container");
+            // 获取当前显示的字符（从上一次抽奖结果或初始化状态）
+            const currentItem = container.lastElementChild;
+            const startChar = currentItem ? currentItem.textContent : randomChar();
+            const startCharIndex = CHAR_SET.indexOf(startChar);
+            // 如果当前字符不在 CHAR_SET 中（例如初始化时的 '?'），则随机选一个起点
+            const safeStartIndex = startCharIndex >= 0 ? startCharIndex : Math.floor(Math.random() * CHAR_SET.length);
+
+            const targetChar = targetChars[reelIndex] ?? "0";
+            const targetCharIndex = CHAR_SET.indexOf(targetChar);
+            // 如果目标字符不在 CHAR_SET 中，默认归 0
+            const safeTargetIndex = targetCharIndex >= 0 ? targetCharIndex : 0;
+
             const currentCount = container.querySelectorAll(".reel-item").length;
             
             // 计算当前字轮的总时长
@@ -672,29 +684,74 @@
             durations[reelIndex] = totalDuration;
 
             // 根据时长动态计算转动距离，保证转速大致恒定
-            // 假设平均每个字符转动耗时 15ms (速度很快)
-            // 另外加上一点基础长度防止过短
             const speedFactor = 15; 
-            const spinLength = Math.max(50, Math.floor(totalDuration / speedFactor));
+            const minSpinLength = Math.max(50, Math.floor(totalDuration / speedFactor));
+            
+            // 计算为了保证连续性需要的实际步数
+            // 目标：最后一步停在 safeTargetIndex
+            // 当前：safeStartIndex
+            // 步数 % LEN == (target - start) % LEN
+            const LEN = CHAR_SET.length;
+            const delta = (safeTargetIndex - safeStartIndex + LEN) % LEN;
+            
+            // 寻找满足 condition >= minSpinLength 且 condition % LEN == delta 的最小整数
+            // condition = k * LEN + delta
+            let spinLength = delta;
+            while (spinLength < minSpinLength) {
+                spinLength += LEN;
+            }
 
             const fragment = document.createDocumentFragment();
 
-            for (let i = 0; i < spinLength; i++) {
+            // 生成连续的字符序列
+            // 从 safeStartIndex + 1 开始，生成 spinLength 个字符
+            // 最后一个字符 (index = spinLength - 1) 应该是 safeTargetIndex
+            for (let i = 1; i <= spinLength; i++) {
                 const div = document.createElement("div");
                 div.className = "reel-item";
-                div.textContent = randomChar();
+                // 如果是最后一个，标记为 target
+                if (i === spinLength) {
+                    div.className += " reel-target";
+                }
+                
+                const charIndex = (safeStartIndex + i) % LEN;
+                div.textContent = CHAR_SET[charIndex];
                 fragment.appendChild(div);
             }
-
-            const targetDiv = document.createElement("div");
-            targetDiv.className = "reel-item reel-target";
-            targetDiv.textContent = targetChars[reelIndex] ?? "0";
-            fragment.appendChild(targetDiv);
 
             container.appendChild(fragment);
 
             const targetIndex = currentCount + spinLength;
-            targetPositions[reelIndex] = -(targetIndex * itemHeight);
+            // 注意：因为我们是接着 currentCount 后面追加的，所以 translate 目标应该是 -(targetIndex * itemHeight)
+            // 但因为 currentCount 指向的是 startChar (index 0 for this spin)，
+            // 新追加的第一个字符是 index 1。
+            // 我们希望最终停在追加的最后一个字符上。
+            // 追加了 spinLength 个。
+            // 以前 currentCount 是旧的长度。
+            // 新的总长度是 currentCount + spinLength。
+            // 最后一个元素的索引是 currentCount + spinLength - 1。
+            // 所以我们要滚动到 -(currentCount + spinLength - 1) * itemHeight 吗？
+            // 不，CSS translateY 是向上移动。
+            // 初始状态显示的是 index = currentCount - 1 (即 lastElementChild)。
+            // 实际上，cleanupMachine 会把容器清空只剩 1 个元素。所以 currentCount 通常为 1。
+            // startChar 是 index 0。
+            // 新加的序列是 index 1 到 spinLength。
+            // 最后一个字符是 index = spinLength。
+            // 所以我们要滚动到 -spinLength * itemHeight。
+            // currentCount 是 1。targetIndex = 1 + spinLength。
+            // 如果我们用 targetIndex，那就是 -(spinLength + 1)，这会滚过头（滚到空白）。
+            // 应该是 -(currentCount + spinLength - 1) * itemHeight。
+            
+            // 让我们修正一下：
+            // 假设 currentCount = 1 (显示 'A')。
+            // spinLength = 1 (生成 'B')。
+            // 容器现在有 2 个元素：'A', 'B'。
+            // 我们想显示 'B'。
+            // 'B' 的 offsetTop 是 1 * itemHeight。
+            // 所以 translateY 应该是 -1 * itemHeight。
+            // 公式：- (currentCount + spinLength - 1) * itemHeight。
+            
+            targetPositions[reelIndex] = -((currentCount + spinLength - 1) * itemHeight);
             
             // 所有轮子同时启动，延迟为 0 (或极小随机值避免完全同步的机械感)
             delays[reelIndex] = 50; 
@@ -789,54 +846,193 @@
         contentContainer.prepend(div);
     }
 
+    // 特效配置
+    const PRIZE_EFFECTS = {
+        "特等奖": { type: "fireworks", colors: ['#ff0000', '#ffd700', '#ffffff'] },
+        "一等奖": { type: "schoolPride", colors: ['#ffd700', '#ffeb3b'] },
+        "二等奖": { type: "realistic", count: 200 },
+        "default": { type: "stars" }
+    };
+
+    let modalAutoCloseTimer = null;
+    let modalCountdown = 3000;
+    let modalIsPaused = false;
+    let modalProgressInterval = null;
+
+    function triggerConfetti(effectName) {
+        if (typeof confetti === "undefined") return;
+
+        const config = PRIZE_EFFECTS[effectName] || PRIZE_EFFECTS["default"];
+        const duration = 3000;
+        const animationEnd = Date.now() + duration;
+
+        if (config.type === "fireworks") {
+            const interval = setInterval(function() {
+                const timeLeft = animationEnd - Date.now();
+                if (timeLeft <= 0) return clearInterval(interval);
+                
+                const particleCount = 50 * (timeLeft / duration);
+                confetti(Object.assign({}, { 
+                    startVelocity: 30, spread: 360, ticks: 60, zIndex: 2100,
+                    origin: { x: Math.random(), y: Math.random() - 0.2 }
+                }, config.colors ? { colors: config.colors } : {}));
+            }, 250);
+        } else if (config.type === "schoolPride") {
+             const end = Date.now() + 3000;
+             (function frame() {
+                confetti({
+                    particleCount: 2,
+                    angle: 60,
+                    spread: 55,
+                    origin: { x: 0 },
+                    colors: config.colors || ['#bb0000', '#ffffff'],
+                    zIndex: 2100
+                });
+                confetti({
+                    particleCount: 2,
+                    angle: 120,
+                    spread: 55,
+                    origin: { x: 1 },
+                    colors: config.colors || ['#bb0000', '#ffffff'],
+                    zIndex: 2100
+                });
+                if (Date.now() < end) requestAnimationFrame(frame);
+            }());
+        } else if (config.type === "realistic") {
+            const count = 200;
+            const defaults = { origin: { y: 0.7 }, zIndex: 2100 };
+            function fire(particleRatio, opts) {
+                confetti(Object.assign({}, defaults, opts, {
+                    particleCount: Math.floor(count * particleRatio)
+                }));
+            }
+            fire(0.25, { spread: 26, startVelocity: 55 });
+            fire(0.2, { spread: 60 });
+            fire(0.35, { spread: 100, decay: 0.91, scalar: 0.8 });
+            fire(0.1, { spread: 120, startVelocity: 25, decay: 0.92, scalar: 1.2 });
+            fire(0.1, { spread: 120, startVelocity: 45 });
+        } else {
+             const defaults = { spread: 360, ticks: 50, gravity: 0, decay: 0.94, startVelocity: 30, shapes: ['star'], colors: ['FFE400', 'FFBD00', 'E89400', 'FFCA6C', 'FDFFB8'], zIndex: 2100 };
+             function shoot() {
+                 confetti({ ...defaults, particleCount: 40, scalar: 1.2, shapes: ['star'] });
+                 confetti({ ...defaults, particleCount: 10, scalar: 0.75, shapes: ['circle'] });
+             }
+             setTimeout(shoot, 0);
+             setTimeout(shoot, 100);
+             setTimeout(shoot, 200);
+        }
+    }
+
     function showWinnersModal(winners, prizeName) {
         // 安全修复：清空并使用 textContent
         modalWinner.textContent = "";
         
+        // 激活背景灰度
+        document.body.classList.add("grayscale-bg");
+
+        // 构建弹窗内容
         if (winners.length === 1) {
             const w = winners[0];
+            const divContainer = document.createElement("div");
+            divContainer.className = "winner-single";
+            
             const divId = document.createElement("div");
             divId.className = "winner-id";
             divId.textContent = w.id;
             
             const divName = document.createElement("div");
-            divName.className = "winner-name-text";
+            divName.className = "winner-name";
             divName.textContent = w.name;
+            divName.onclick = () => alert(`工号：${w.id}\n姓名：${w.name}\n奖项：${prizeName}`);
             
-            modalWinner.appendChild(divId);
-            modalWinner.appendChild(divName);
+            divContainer.appendChild(divName);
+            divContainer.appendChild(divId);
             
+            modalWinner.appendChild(divContainer);
             modalPrize.textContent = prizeName;
         } else {
             const container = document.createElement("div");
-            container.style.cssText = "display:flex; flex-wrap:wrap; justify-content:center; max-height:320px; overflow:auto; padding:4px;";
+            container.className = "winners-grid";
             
             winners.forEach(w => {
                 const card = document.createElement("div");
-                card.className = "winner-card";
-                card.style.cssText = "animation:none; margin:6px;";
-                
-                const divId = document.createElement("div");
-                divId.style.cssText = "font-size:0.9rem; color:#666; margin-bottom:4px;";
-                divId.textContent = w.id;
+                card.className = "winner-card-modal";
+                card.onclick = () => alert(`工号：${w.id}\n姓名：${w.name}\n奖项：${prizeName}`);
                 
                 const divName = document.createElement("div");
-                divName.style.cssText = "font-weight:900; font-size:1.2rem;";
+                divName.className = "name";
                 divName.textContent = w.name;
                 
-                card.appendChild(divId);
+                const divId = document.createElement("div");
+                divId.className = "id";
+                divId.textContent = w.id;
+                
                 card.appendChild(divName);
+                card.appendChild(divId);
                 container.appendChild(card);
             });
             
             modalWinner.appendChild(container);
-            modalPrize.textContent = `${prizeName}（${winners.length}人）`;
+            modalPrize.textContent = prizeName;
         }
+
+        // 添加进度条
+        let progress = document.querySelector(".modal-progress");
+        if (!progress) {
+            progress = document.createElement("div");
+            progress.className = "modal-progress";
+            modal.querySelector(".modal-content").appendChild(progress);
+        }
+        progress.style.width = "100%";
+        
         modal.classList.remove("hidden");
+        
+        // 触发特效
+        triggerConfetti(prizeName);
+
+        // 3秒自动关闭逻辑
+        modalCountdown = 3000;
+        modalIsPaused = false;
+        if (modalAutoCloseTimer) clearTimeout(modalAutoCloseTimer);
+        if (modalProgressInterval) clearInterval(modalProgressInterval);
+
+        const startTime = Date.now();
+        const endTime = startTime + modalCountdown;
+        
+        // 绑定暂停事件
+        const content = modal.querySelector(".modal-content");
+        content.onmouseenter = () => { modalIsPaused = true; };
+        content.onmouseleave = () => { 
+            modalIsPaused = false; 
+            // 重新计算剩余时间，避免跳变，简单起见我们这里只暂停进度条，逻辑倒计时在 interval 里处理
+        };
+
+        let remaining = modalCountdown;
+        let lastTick = Date.now();
+
+        modalProgressInterval = setInterval(() => {
+            const now = Date.now();
+            const delta = now - lastTick;
+            lastTick = now;
+
+            if (!modalIsPaused) {
+                remaining -= delta;
+                const pct = Math.max(0, (remaining / modalCountdown) * 100);
+                progress.style.width = `${pct}%`;
+
+                if (remaining <= 0) {
+                    clearInterval(modalProgressInterval);
+                    hideModal();
+                }
+            }
+        }, 50);
     }
 
     function hideModal() {
         modal.classList.add("hidden");
+        document.body.classList.remove("grayscale-bg");
+        if (modalProgressInterval) clearInterval(modalProgressInterval);
+        if (modalAutoCloseTimer) clearTimeout(modalAutoCloseTimer);
     }
 
     async function startDraw() {
