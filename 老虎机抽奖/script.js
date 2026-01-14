@@ -7,6 +7,7 @@
     // 状态持久化 Key
     const STORAGE_KEY_PRIZES = "lottery_prizes_v1";
     const STORAGE_KEY_WINNERS = "lottery_winners_v1";
+    const STORAGE_KEY_SETTINGS = "lottery_settings_v1";
     // const STORAGE_KEY_PARTICIPANTS = "lottery_participants_v1"; // 可选：如果需要持久化名单
 
     let prizes = []; // 替代原 data.js 中的全局变量
@@ -20,6 +21,7 @@
     const prizeSelector = document.getElementById("prize-selector");
     const machineCountInput = document.getElementById("machine-count");
     const spinDurationInput = document.getElementById("spin-duration");
+    const photoWallToggle = document.getElementById("photo-wall-toggle");
     const sidebarPrizeLeft = document.getElementById("sidebar-prize-left");
     const exportBtn = document.getElementById("export-btn");
     const importInput = document.getElementById("import-json");
@@ -39,6 +41,10 @@
     const modalWinner = document.getElementById("modal-winner");
     const modalPrize = document.getElementById("modal-prize");
 
+    const photoWallColsInput = document.getElementById("photo-wall-cols");
+    
+    // ...existing code...
+    
     const state = {
         currentPrizeIndex: 0,
         participants: [],
@@ -47,7 +53,38 @@
         machineCount: 3,
         spinDuration: 5,
         machines: [],
+        photoWallEnabled: false,
+        photoWallCols: 3,
+        photoWallUrls: [],
+        photoWallResizeTimer: null,
+        photoWalls: {
+            left: { anim: null, trackEl: null, gridEl: null },
+            right: { anim: null, trackEl: null, gridEl: null },
+        },
+        photoWallResizeBound: false,
     };
+
+    function saveSettings() {
+        try {
+            localStorage.setItem(
+                STORAGE_KEY_SETTINGS,
+                JSON.stringify({ 
+                    photoWallEnabled: !!state.photoWallEnabled,
+                    photoWallCols: state.photoWallCols
+                })
+            );
+        } catch {}
+    }
+
+    function loadSettings() {
+        try {
+            const saved = localStorage.getItem(STORAGE_KEY_SETTINGS);
+            if (!saved) return;
+            const parsed = JSON.parse(saved);
+            if (typeof parsed?.photoWallEnabled === "boolean") state.photoWallEnabled = parsed.photoWallEnabled;
+            if (Number.isFinite(parsed?.photoWallCols)) state.photoWallCols = clampInt(parsed.photoWallCols, 1, 9, 3);
+        } catch {}
+    }
 
     function saveWinners() {
         try {
@@ -98,6 +135,194 @@
             [arr[i], arr[j]] = [arr[j], arr[i]];
         }
         return arr;
+    }
+
+    function waitImagesLoaded(imgEls) {
+        const list = Array.from(imgEls || []);
+        const TIMEOUT_MS = 2500; // 单批次图片加载最长等待 2.5 秒
+        
+        return Promise.all(
+            list.map((img) => {
+                if (img.complete) return Promise.resolve();
+                return new Promise((resolve) => {
+                    const timer = setTimeout(() => {
+                         resolve(); // 超时强制放行
+                    }, TIMEOUT_MS);
+                    
+                    const finish = () => {
+                        clearTimeout(timer);
+                        resolve();
+                    };
+                    
+                    img.addEventListener("load", finish, { once: true });
+                    img.addEventListener("error", finish, { once: true });
+                });
+            })
+        );
+    }
+
+    function pickTileClass() {
+        const r = Math.random();
+        if (r < 0.10) return "tile-big";
+        if (r < 0.28) return "tile-wide";
+        if (r < 0.46) return "tile-tall";
+        return "";
+    }
+
+    function buildPhotoWallGrid(urls, tileCount) {
+        const grid = document.createElement("div");
+        grid.className = "photo-wall-grid";
+
+        const shuffled = shuffleInPlace([...urls]);
+        const count = Math.max(1, tileCount);
+        for (let i = 0; i < count; i++) {
+            const url = shuffled[i % shuffled.length];
+
+            const tile = document.createElement("div");
+            const sizeClass = pickTileClass();
+            tile.className = sizeClass ? `photo-tile ${sizeClass}` : "photo-tile";
+
+            const img = document.createElement("img");
+            img.loading = "eager";
+            img.decoding = "async";
+            img.src = url;
+            img.addEventListener("error", () => {
+                tile.remove();
+            }, { once: true });
+
+            tile.appendChild(img);
+            grid.appendChild(tile);
+        }
+
+        return grid;
+    }
+
+    function startPhotoWallScroll(wallKey, trackEl, firstGridEl, speedMultiplier, startOffsetRatio) {
+        if (!trackEl || !firstGridEl) return;
+        const wall = state.photoWalls[wallKey];
+        if (wall?.anim) {
+            try { wall.anim.cancel(); } catch {}
+            wall.anim = null;
+        }
+
+        const distance = Math.round(firstGridEl.getBoundingClientRect().height);
+        if (!distance || distance < 50) return;
+
+        const offset = Math.round(distance * (startOffsetRatio || 0));
+        const normalizedOffset = ((offset % distance) + distance) % distance;
+        const duration = Math.max(16000, (distance * 38) / Math.max(0.6, speedMultiplier || 1));
+
+        const fromY = -normalizedOffset;
+        const toY = -(distance + normalizedOffset);
+
+        const anim = trackEl.animate(
+            [
+                { transform: `translate3d(0, ${fromY}px, 0)` },
+                { transform: `translate3d(0, ${toY}px, 0)` },
+            ],
+            { duration, iterations: Infinity, easing: "linear" }
+        );
+        if (wall) wall.anim = anim;
+    }
+
+    function stopPhotoWalls() {
+        const leftEl = document.getElementById("photo-wall");
+        const rightEl = document.getElementById("photo-wall-right");
+        if (leftEl) leftEl.style.display = "none";
+        if (rightEl) rightEl.style.display = "none";
+
+        ["left", "right"].forEach((key) => {
+            const wall = state.photoWalls[key];
+            if (wall?.anim) {
+                try { wall.anim.cancel(); } catch {}
+                wall.anim = null;
+            }
+            if (wall) {
+                wall.trackEl = null;
+                wall.gridEl = null;
+            }
+        });
+    }
+
+    async function ensurePhotoWallUrls() {
+        if (state.photoWallUrls && state.photoWallUrls.length) return state.photoWallUrls;
+        let urls = [];
+        try {
+            const res = await fetch(`./api/photowall?v=${Date.now()}`, { cache: "no-store" });
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data)) urls = data.map((u) => String(u || "").trim()).filter(Boolean);
+            }
+        } catch {}
+        state.photoWallUrls = urls;
+        return urls;
+    }
+
+    async function setupPhotoWalls() {
+        const leftEl = document.getElementById("photo-wall");
+        const leftTrack = document.getElementById("photo-wall-track");
+        const rightEl = document.getElementById("photo-wall-right");
+        const rightTrack = document.getElementById("photo-wall-track-right");
+        if (!leftEl || !leftTrack || !rightEl || !rightTrack) return;
+
+        if (!state.photoWallEnabled) {
+            stopPhotoWalls();
+            return;
+        }
+
+        const urls = await ensurePhotoWallUrls();
+        if (!urls.length) {
+            stopPhotoWalls();
+            return;
+        }
+
+        leftEl.style.display = "block";
+        rightEl.style.display = "block";
+        
+        // 应用列数
+        const cols = state.photoWallCols || 3;
+        leftEl.style.setProperty("--photo-wall-cols", cols);
+        rightEl.style.setProperty("--photo-wall-cols", cols);
+
+        const leftViewport = leftEl.querySelector(".photo-wall-viewport");
+        const viewportHeight = leftViewport ? leftViewport.clientHeight : window.innerHeight;
+        const rowPitch = 100;
+        const approxRows = Math.ceil(viewportHeight / rowPitch) + 14;
+        const baseCells = approxRows * 3;
+        const tileCount = Math.max(60, Math.min(120, Math.max(baseCells * 2, urls.length * 4)));
+
+        const leftGridA = buildPhotoWallGrid(urls, tileCount);
+        leftTrack.replaceChildren(leftGridA);
+        await waitImagesLoaded(leftGridA.querySelectorAll("img"));
+        leftTrack.appendChild(leftGridA.cloneNode(true));
+        await waitImagesLoaded(leftTrack.querySelectorAll("img"));
+        state.photoWalls.left.trackEl = leftTrack;
+        state.photoWalls.left.gridEl = leftGridA;
+
+        const rightGridA = buildPhotoWallGrid(urls, tileCount);
+        rightTrack.replaceChildren(rightGridA);
+        await waitImagesLoaded(rightGridA.querySelectorAll("img"));
+        rightTrack.appendChild(rightGridA.cloneNode(true));
+        await waitImagesLoaded(rightTrack.querySelectorAll("img"));
+        state.photoWalls.right.trackEl = rightTrack;
+        state.photoWalls.right.gridEl = rightGridA;
+
+        startPhotoWallScroll("left", leftTrack, leftGridA, 1, 0);
+        startPhotoWallScroll("right", rightTrack, rightGridA, 1.12, 0.52);
+
+        if (!state.photoWallResizeBound) {
+            state.photoWallResizeBound = true;
+            window.addEventListener("resize", () => {
+                if (state.photoWallResizeTimer) window.clearTimeout(state.photoWallResizeTimer);
+                state.photoWallResizeTimer = window.setTimeout(() => {
+                    if (!state.photoWallEnabled) return;
+                    const l = state.photoWalls.left;
+                    const r = state.photoWalls.right;
+                    if (l?.trackEl && l?.gridEl) startPhotoWallScroll("left", l.trackEl, l.gridEl, 1, 0);
+                    if (r?.trackEl && r?.gridEl) startPhotoWallScroll("right", r.trackEl, r.gridEl, 1.12, 0.52);
+                }, 140);
+            });
+        }
     }
 
     function normalizeIdTo8(id) {
@@ -756,6 +981,14 @@
             state.spinDuration = next;
         });
 
+        if (photoWallToggle) {
+            photoWallToggle.addEventListener("change", (e) => {
+                state.photoWallEnabled = !!e.target.checked;
+                saveSettings();
+                setupPhotoWalls();
+            });
+        }
+
         excelInput.addEventListener("change", (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
@@ -800,7 +1033,8 @@
                 participants: state.participants,
                 settings: {
                     machineCount: state.machineCount,
-                    spinDuration: state.spinDuration
+                    spinDuration: state.spinDuration,
+                    photoWallEnabled: !!state.photoWallEnabled
                 }
             };
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -840,6 +1074,16 @@
                             state.spinDuration = data.settings.spinDuration || 5;
                             machineCountInput.value = String(state.machineCount);
                             spinDurationInput.value = String(state.spinDuration);
+                            if (typeof data.settings.photoWallEnabled === "boolean") {
+                                state.photoWallEnabled = data.settings.photoWallEnabled;
+                                if (photoWallToggle) photoWallToggle.checked = state.photoWallEnabled;
+                            }
+                            if (Number.isFinite(data.settings.photoWallCols)) {
+                                state.photoWallCols = clampInt(data.settings.photoWallCols, 1, 9, 3);
+                                if (photoWallColsInput) photoWallColsInput.value = String(state.photoWallCols);
+                            }
+                            saveSettings();
+                            setupPhotoWalls();
                         }
 
                         // 保存到本地
@@ -897,12 +1141,23 @@
 
         function updateParallax() {
             // 简单的视差效果：非当前页的内容稍微偏移
+            const leftWall = document.getElementById("photo-wall");
+            const rightWall = document.getElementById("photo-wall-right");
+
             if (currentPage === 0) {
                 if(drawEl) drawEl.style.transform = 'translateY(0)';
                 if(winnersEl) winnersEl.style.transform = 'translateY(30vh)'; // 下一页内容下沉
+                
+                // 显示照片墙
+                if(leftWall) leftWall.classList.remove("hidden-left");
+                if(rightWall) rightWall.classList.remove("hidden-right");
             } else {
                 if(drawEl) drawEl.style.transform = 'translateY(-30vh)'; // 上一页内容上浮
                 if(winnersEl) winnersEl.style.transform = 'translateY(0)';
+                
+                // 隐藏照片墙
+                if(leftWall) leftWall.classList.add("hidden-left");
+                if(rightWall) rightWall.classList.add("hidden-right");
             }
         }
 
@@ -1010,9 +1265,33 @@
         machineCountInput.value = String(state.machineCount);
         state.spinDuration = clampInt(spinDurationInput.value, 2, 20, 5);
         spinDurationInput.value = String(state.spinDuration);
+        loadSettings();
+        if (photoWallToggle) photoWallToggle.checked = !!state.photoWallEnabled;
+        if (photoWallColsInput) {
+            photoWallColsInput.value = String(state.photoWallCols || 3);
+            photoWallColsInput.addEventListener("change", (e) => {
+                const next = clampInt(e.target.value, 1, 9, state.photoWallCols);
+                e.target.value = String(next);
+                state.photoWallCols = next;
+                saveSettings();
+                setupPhotoWalls(); // 重新初始化照片墙以应用新列数
+            });
+        }
+
+        // 优先渲染老虎机，避免被网络请求阻塞
+        initPrizeSelector();
+        renderMachines(state.machineCount);
+        loadWinners(); 
+        setupSidebar();
+        setupEvents();
+        setupScrollController();
+        updateStatus();
 
         try {
             await loadPrizeConfig();
+            // 加载完奖项配置后再次更新状态
+            initPrizeSelector();
+            updateStatus();
         } catch (err) {
             window.alert(err instanceof Error ? err.message : "奖项配置加载失败");
         }
@@ -1027,17 +1306,18 @@
             if (parsed.length > 0) {
                 state.participants = parsed;
                 console.log(`已加载默认名单：${state.participants.length} 人`);
+                updateStatus(); // 名单加载后更新状态
             }
         }
 
-        initPrizeSelector();
-        renderMachines(state.machineCount);
-        loadWinners(); // 加载并显示历史中奖名单
-        setupSidebar();
-        setupEvents();
-        setupScrollController();
-        updateStatus();
+        // 不等待照片墙加载，避免阻塞主流程
+        setupPhotoWalls().catch(console.error);
     }
+
+    // 全局错误捕获
+    window.addEventListener('error', (event) => {
+        console.error('Global Error:', event.error);
+    });
 
     init();
 })();

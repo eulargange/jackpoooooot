@@ -157,6 +157,17 @@ try {
       }
 
       $requestPath = Normalize-RequestPath $rawTarget
+      if ($requestPath -eq '/api/photowall') {
+        $dir = [System.IO.Path]::Combine($BaseDir, 'photowall')
+        $exts = @('.jpg', '.jpeg', '.png', '.gif', '.webp')
+        $files = @()
+        if (Test-Path -LiteralPath $dir -PathType Container) {
+          $files = Get-ChildItem -LiteralPath $dir -File | Where-Object { $exts -contains $_.Extension.ToLowerInvariant() } | Sort-Object Name | ForEach-Object { '/photowall/' + $_.Name }
+        }
+        $json = $files | ConvertTo-Json -Compress
+        Write-Response $stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($json))
+        continue
+      }
       $localPath = Resolve-LocalPath $requestPath
       if (-not $localPath) {
         Write-Response $stream 403 'Forbidden' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Forbidden'))
