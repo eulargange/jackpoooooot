@@ -224,6 +224,22 @@
         return prizes[state.currentPrizeIndex];
     }
 
+    function findNextAvailablePrizeIndex(fromIndex) {
+        for (let i = fromIndex + 1; i < prizes.length; i++) {
+            const p = prizes[i];
+            if (p && p.count > 0) return i;
+        }
+        return -1;
+    }
+
+    function switchToPrizeIndex(index) {
+        if (!Number.isFinite(index)) return;
+        if (index < 0 || index >= prizes.length) return;
+        state.currentPrizeIndex = index;
+        if (prizeSelector) prizeSelector.value = String(index);
+        updateStatus();
+    }
+
     function updateStatus() {
         const prize = getCurrentPrize();
         // currentPrizeName.textContent = prize?.name ?? "-"; // 已移除
@@ -238,15 +254,29 @@
         if (state.participants.length === 0) {
             actionBtn.disabled = true;
             actionBtn.textContent = "请先导入名单";
+            delete actionBtn.dataset.mode;
+            delete actionBtn.dataset.nextPrizeIndex;
             return;
         }
         if (!prize || prize.count <= 0) {
-            actionBtn.disabled = true;
-            actionBtn.textContent = "本轮结束";
+            const nextIndex = findNextAvailablePrizeIndex(state.currentPrizeIndex);
+            if (nextIndex >= 0) {
+                actionBtn.disabled = false;
+                actionBtn.textContent = "切换下一个奖项";
+                actionBtn.dataset.mode = "next-prize";
+                actionBtn.dataset.nextPrizeIndex = String(nextIndex);
+            } else {
+                actionBtn.disabled = true;
+                actionBtn.textContent = "本轮结束";
+                delete actionBtn.dataset.mode;
+                delete actionBtn.dataset.nextPrizeIndex;
+            }
             return;
         }
         actionBtn.disabled = false;
         actionBtn.textContent = `抽取 ${prize.name}`;
+        delete actionBtn.dataset.mode;
+        delete actionBtn.dataset.nextPrizeIndex;
     }
 
     function buildRowsHtml(rowCount) {
@@ -371,7 +401,7 @@
     function getReelItemHeight(reelEl) {
         const item = reelEl.querySelector(".reel-item");
         if (item) {
-            const h = item.getBoundingClientRect().height;
+            const h = item.offsetHeight;
             if (h && Number.isFinite(h)) return Math.round(h);
         }
         const win = reelEl.closest(".reel-window");
@@ -458,24 +488,17 @@
         return new Promise((resolve) => window.setTimeout(resolve, totalTime + 500));
     }
 
-    function cleanupMachine(machine) {
+    function cleanupMachine(machine, winner) {
         if (!machine || !machine.mainReels) return;
-        machine.mainReels.forEach((reel) => {
+        const targetChars = winner ? normalizeIdTo8(winner.id).split("") : null;
+        machine.mainReels.forEach((reel, reelIndex) => {
             const container = reel.querySelector(".reel-container");
             if (!container) return;
             
-            // 获取当前显示的字符（最后一个）
-            const items = container.querySelectorAll(".reel-item");
-            if (items.length === 0) return;
-            const lastItem = items[items.length - 1];
-            const lastChar = lastItem.textContent;
-
-            // 重置 DOM：只保留一个显示字符
-            container.innerHTML = "";
             const div = document.createElement("div");
             div.className = "reel-item";
-            div.textContent = lastChar;
-            container.appendChild(div);
+            div.textContent = (targetChars ? targetChars[reelIndex] : "") || "0";
+            container.replaceChildren(div);
 
             // 重置 transform
             reel.style.transition = "none";
@@ -636,8 +659,8 @@
 
         showWinnersModal(winners, prize.name);
         
-        // 清理 DOM 防止膨胀
-        state.machines.forEach(m => cleanupMachine(m));
+        // 清理 DOM 防止膨胀，同时保留最终中奖数字
+        state.machines.forEach((m, idx) => cleanupMachine(m, winners[idx]));
 
         state.isSpinning = false;
         updateStatus();
@@ -845,7 +868,14 @@
             resizeMachine();
         });
 
-        actionBtn.addEventListener("click", startDraw);
+        actionBtn.addEventListener("click", () => {
+            if (actionBtn.dataset.mode === "next-prize") {
+                const nextIndex = Number(actionBtn.dataset.nextPrizeIndex);
+                switchToPrizeIndex(nextIndex);
+                return;
+            }
+            startDraw();
+        });
         closeModalBtn.addEventListener("click", () => {
             hideModal();
             resetMainReels();

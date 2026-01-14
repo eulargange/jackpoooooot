@@ -98,8 +98,31 @@ function Read-RequestLine([System.IO.Stream]$Stream) {
   return $text.Substring(0, $idx)
 }
 
-$listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
-$listener.Start()
+function Start-ListenerWithFallback([int]$PreferredPort) {
+  $maxAttempts = 50
+  for ($i = 0; $i -lt $maxAttempts; $i++) {
+    $candidate = $PreferredPort + $i
+    $l = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $candidate)
+    try {
+      $l.Start()
+      return @{ Listener = $l; Port = $candidate }
+    } catch [System.Net.Sockets.SocketException] {
+      $l.Stop()
+      if ($_.Exception.SocketErrorCode -eq [System.Net.Sockets.SocketError]::AddressAlreadyInUse) {
+        continue
+      }
+      throw
+    } catch {
+      $l.Stop()
+      throw
+    }
+  }
+  throw ("No available port found in range {0}-{1}." -f $PreferredPort, ($PreferredPort + $maxAttempts - 1))
+}
+
+$start = Start-ListenerWithFallback $Port
+$listener = $start.Listener
+$Port = $start.Port
 
 $url = 'http://localhost:' + $Port + '/'
 Write-Host ('Server running at: ' + $url)
