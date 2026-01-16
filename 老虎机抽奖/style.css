@@ -168,6 +168,8 @@ html, body {
 
 /* Page 1: 抽奖页 */
 #page-draw .container {
+    width: 70vw;
+    max-width: none;
     display: flex;
     flex-direction: column;
     justify-content: space-between;

@@ -1372,8 +1372,12 @@
                 if(leftWall) leftWall.classList.remove("hidden-left");
                 if(rightWall) rightWall.classList.remove("hidden-right");
                 
-                // 恢复动画
-                togglePhotoWallAnimations(true);
+                // 恢复动画 - 延迟执行，避免与侧边栏滑入动画冲突导致卡顿
+                setTimeout(() => {
+                    if (currentPage === 0) {
+                        togglePhotoWallAnimations(true);
+                    }
+                }, 600);
             } else {
                 if(drawEl) drawEl.style.transform = 'translateY(-30vh)'; // 上一页内容上浮
                 if(winnersEl) winnersEl.style.transform = 'translateY(0)';
