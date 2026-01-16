@@ -566,9 +566,9 @@
         // 1. 先尝试显示 Header，以获取标准布局下的尺寸
         if (header) header.style.display = '';
 
-        // 重置为基础绝对定位状态以获取自然尺寸
-        machine.style.transform = 'translate(-50%, -50%)';
-        
+        const prevTransform = machine.style.transform;
+        machine.style.transform = 'none';
+
         const mw = machine.offsetWidth;
         const mh = machine.offsetHeight;
         
@@ -599,14 +599,28 @@
         // 取较小值以同时适配宽高，并保留 10% 边距 (上下左右各5%)
         // 这样可以确保视觉上不会太满，也给标题留出更多视觉空间
         const scale = Math.min(scaleX, scaleY) * 0.90;
-        
-        machine.style.transform = `translate(-50%, -50%) scale(${scale})`;
+
+        machine.style.transformOrigin = 'center center';
+        machine.style.transform = `scale(${scale})`;
+        if (!Number.isFinite(scale) || scale <= 0) {
+            machine.style.transform = prevTransform || '';
+        }
     }
 
     function renderMachines(count) {
         machinesContainer.innerHTML = buildRowsHtml(count);
         const rowEls = Array.from(machinesContainer.querySelectorAll(".slot-row"));
         state.machines = rowEls.map((row) => initRow(row)); 
+        
+        // 添加空闲动画
+        state.machines.forEach(m => {
+            m.mainReels.forEach(reel => {
+                reel.parentElement.classList.add("reel-window"); // 确保父级有 window 类
+                const reelDiv = reel.querySelector(".reel") || reel;
+                reelDiv.classList.add("idle-mode");
+            });
+        });
+
         // 渲染完成后调整尺寸
         // 使用 setTimeout 确保 DOM 渲染完成
         setTimeout(resizeMachine, 0);
@@ -644,10 +658,12 @@
         const baseDuration = Math.max(2000, state.spinDuration * 1000 - 3000); 
 
         const targetPositions = [];
+        const overshootPositions = []; // 新增：过冲位置
         const durations = [];
-        const delays = []; // 这里的 delays 仅用于 CSS transition-delay (如果有) 或者 setTimeout 启动延迟，现在我们希望它是 0
+        const delays = []; 
 
         const itemHeight = machine.mainReels[0] ? getReelItemHeight(machine.mainReels[0]) : MAIN_ITEM_HEIGHT;
+        const lastReelExtraTime = Math.floor(Math.random() * 900);
 
         // 计算机器级别的额外时长（实现逐个拉开差距）
         const minMachineExtra = 300;
@@ -662,40 +678,29 @@
 
         machine.mainReels.forEach((reel, reelIndex) => {
             const container = reel.querySelector(".reel-container");
-            // 获取当前显示的字符（从上一次抽奖结果或初始化状态）
             const currentItem = container.lastElementChild;
             const startChar = currentItem ? currentItem.textContent : randomChar();
             const startCharIndex = CHAR_SET.indexOf(startChar);
-            // 如果当前字符不在 CHAR_SET 中（例如初始化时的 '?'），则随机选一个起点
             const safeStartIndex = startCharIndex >= 0 ? startCharIndex : Math.floor(Math.random() * CHAR_SET.length);
 
             const targetChar = targetChars[reelIndex] ?? "0";
             const targetCharIndex = CHAR_SET.indexOf(targetChar);
-            // 如果目标字符不在 CHAR_SET 中，默认归 0
             const safeTargetIndex = targetCharIndex >= 0 ? targetCharIndex : 0;
 
             const currentCount = container.querySelectorAll(".reel-item").length;
             
-            // 计算当前字轮的总时长
-            // 基础时长 + 机器级差异 + 字轮级差异
             const reelExtraTime = reelIndex * 600;
-            const totalDuration = baseDuration + machineExtraTime + reelExtraTime;
+            let totalDuration = baseDuration + machineExtraTime + reelExtraTime;
+            if (reelIndex === REEL_COUNT - 1) totalDuration += lastReelExtraTime;
             
             durations[reelIndex] = totalDuration;
 
-            // 根据时长动态计算转动距离，保证转速大致恒定
             const speedFactor = 15; 
             const minSpinLength = Math.max(50, Math.floor(totalDuration / speedFactor));
             
-            // 计算为了保证连续性需要的实际步数
-            // 目标：最后一步停在 safeTargetIndex
-            // 当前：safeStartIndex
-            // 步数 % LEN == (target - start) % LEN
             const LEN = CHAR_SET.length;
             const delta = (safeTargetIndex - safeStartIndex + LEN) % LEN;
             
-            // 寻找满足 condition >= minSpinLength 且 condition % LEN == delta 的最小整数
-            // condition = k * LEN + delta
             let spinLength = delta;
             while (spinLength < minSpinLength) {
                 spinLength += LEN;
@@ -703,71 +708,79 @@
 
             const fragment = document.createDocumentFragment();
 
-            // 生成连续的字符序列
-            // 从 safeStartIndex + 1 开始，生成 spinLength 个字符
-            // 最后一个字符 (index = spinLength - 1) 应该是 safeTargetIndex
+            // 1. 生成到达目标字符的序列
             for (let i = 1; i <= spinLength; i++) {
                 const div = document.createElement("div");
                 div.className = "reel-item";
-                // 如果是最后一个，标记为 target
                 if (i === spinLength) {
                     div.className += " reel-target";
                 }
-                
                 const charIndex = (safeStartIndex + i) % LEN;
+                div.textContent = CHAR_SET[charIndex];
+                fragment.appendChild(div);
+            }
+
+            // 2. 新增：生成回弹（过冲）所需的额外字符
+            // 模拟真实滚轮停止前的“冲过头”效果
+            const reboundCount = 2; // 冲过 2 个位
+            for (let k = 1; k <= reboundCount + 2; k++) { // 多预留一点 buffer
+                const div = document.createElement("div");
+                div.className = "reel-item reel-extra";
+                const charIndex = (safeTargetIndex + k) % LEN; // 接在 target 后面
                 div.textContent = CHAR_SET[charIndex];
                 fragment.appendChild(div);
             }
 
             container.appendChild(fragment);
 
-            const targetIndex = currentCount + spinLength;
-            // 注意：因为我们是接着 currentCount 后面追加的，所以 translate 目标应该是 -(targetIndex * itemHeight)
-            // 但因为 currentCount 指向的是 startChar (index 0 for this spin)，
-            // 新追加的第一个字符是 index 1。
-            // 我们希望最终停在追加的最后一个字符上。
-            // 追加了 spinLength 个。
-            // 以前 currentCount 是旧的长度。
-            // 新的总长度是 currentCount + spinLength。
-            // 最后一个元素的索引是 currentCount + spinLength - 1。
-            // 所以我们要滚动到 -(currentCount + spinLength - 1) * itemHeight 吗？
-            // 不，CSS translateY 是向上移动。
-            // 初始状态显示的是 index = currentCount - 1 (即 lastElementChild)。
-            // 实际上，cleanupMachine 会把容器清空只剩 1 个元素。所以 currentCount 通常为 1。
-            // startChar 是 index 0。
-            // 新加的序列是 index 1 到 spinLength。
-            // 最后一个字符是 index = spinLength。
-            // 所以我们要滚动到 -spinLength * itemHeight。
-            // currentCount 是 1。targetIndex = 1 + spinLength。
-            // 如果我们用 targetIndex，那就是 -(spinLength + 1)，这会滚过头（滚到空白）。
-            // 应该是 -(currentCount + spinLength - 1) * itemHeight。
+            // 最终停止位置（对应 target 字符）
+            // 公式：- (currentCount + spinLength - 1) * itemHeight
+            const finalPos = -((currentCount + spinLength - 1) * itemHeight);
+            targetPositions[reelIndex] = finalPos;
             
-            // 让我们修正一下：
-            // 假设 currentCount = 1 (显示 'A')。
-            // spinLength = 1 (生成 'B')。
-            // 容器现在有 2 个元素：'A', 'B'。
-            // 我们想显示 'B'。
-            // 'B' 的 offsetTop 是 1 * itemHeight。
-            // 所以 translateY 应该是 -1 * itemHeight。
-            // 公式：- (currentCount + spinLength - 1) * itemHeight。
+            // 过冲位置（再往下滚 visualReboundDistance 个单位）
+            // 随机回弹距离：0.2 到 0.7 个字符高度，模拟不同滚轮的惯性差异
+            const visualReboundDistance = 0.2 + Math.random() * 0.5;
+            overshootPositions[reelIndex] = finalPos - (visualReboundDistance * itemHeight);
             
-            targetPositions[reelIndex] = -((currentCount + spinLength - 1) * itemHeight);
-            
-            // 所有轮子同时启动，延迟为 0 (或极小随机值避免完全同步的机械感)
             delays[reelIndex] = 50; 
         });
 
+        let maxEndTime = 0;
+
         machine.mainReels.forEach((reel, reelIndex) => {
             reel.offsetHeight; // 触发重绘
+            
+            // 随机回弹时长：0.1秒 ~ 0.4秒
+            // 配合随机距离，产生不可预测的回弹速率
+            const thisReboundDuration = 100 + Math.floor(Math.random() * 300);
+            
+            // 记录该卷轴的结束时间
+            const thisEndTime = delays[reelIndex] + durations[reelIndex] + thisReboundDuration;
+            if (thisEndTime > maxEndTime) maxEndTime = thisEndTime;
+
             window.setTimeout(() => {
-                // 使用 ease-out 确保最后是慢慢停下
-                reel.style.transition = `transform ${durations[reelIndex]}ms cubic-bezier(0.15, 0.9, 0.25, 1)`;
-                reel.style.transform = `translateY(${targetPositions[reelIndex]}px)`;
+                // 阶段1：减速滚动到过冲位置（模拟摩擦力减速）
+                // 优化曲线：使用 cubic-bezier(0.12, 0.8, 0.3, 1) 让刹车过程更绵长平滑
+                reel.style.transition = `transform ${durations[reelIndex]}ms cubic-bezier(0.12, 0.8, 0.3, 1)`;
+                reel.style.transform = `translateY(${overshootPositions[reelIndex]}px)`;
             }, delays[reelIndex]);
+
+            const bounceStartTime = delays[reelIndex] + durations[reelIndex];
+
+            window.setTimeout(() => {
+                // 阶段2：回弹到最终位置
+                // 极慢速回弹，保持平滑，模拟真实滚轮的惯性，四个参数分别是：
+                // 0.2：开始时的速度（这里设为0.2是因为我们在阶段1已经减速到0.8，所以这里设为0.2是为了模拟真实滚轮的惯性）
+                // 0.9：结束时的速度（这里设为0.9是因为我们希望滚轮在过冲位置停止时，速度变慢，模拟真实滚轮的惯性）
+                // 0.05：回弹时间（这里设为0.05是因为我们希望回弹时间较短，模拟真实滚轮的惯性）
+                // 1：回弹曲线（这里设为1是因为我们希望回弹曲线平滑，模拟真实滚轮的惯性）
+                reel.style.transition = `transform ${thisReboundDuration}ms cubic-bezier(0.2, 0.9, 0.05, 1)`;
+                reel.style.transform = `translateY(${targetPositions[reelIndex]}px)`;
+            }, bounceStartTime);
         });
 
-        const totalTime = Math.max(...durations);
-        return new Promise((resolve) => window.setTimeout(resolve, totalTime + 500));
+        return new Promise((resolve) => window.setTimeout(resolve, maxEndTime + 200));
     }
 
     function cleanupMachine(machine, winner) {
@@ -777,14 +790,35 @@
             const container = reel.querySelector(".reel-container");
             if (!container) return;
             
-            const div = document.createElement("div");
-            div.className = "reel-item";
-            div.textContent = (targetChars ? targetChars[reelIndex] : "") || "0";
-            container.replaceChildren(div);
+            // 恢复待机动画时，我们需要重新填充一长串随机字符
+            // 否则如果只剩一个字符，CSS动画滚动起来会看到空白或者不连贯
+            // 同时要把中奖字符放在最上面（或者说动画的起始位置）
+            
+            const firstChar = (targetChars ? targetChars[reelIndex] : "") || "0";
+            
+            // 使用 fillReelStrip 重新填充，它会生成 MAIN_REPEAT 个随机字符
+            // 并把第一个字符设置为 firstChar
+            // 这样待机动画（translateY 0 -> -50%）就能正常循环滚动了
+            
+            container.innerHTML = "";
+            for (let i = 0; i < MAIN_REPEAT; i++) {
+                const div = document.createElement("div");
+                div.className = "reel-item";
+                div.textContent = randomChar();
+                container.appendChild(div);
+            }
+            if (container.firstChild) {
+                container.firstChild.textContent = firstChar;
+            }
 
             // 重置 transform
             reel.style.transition = "none";
             reel.style.transform = "translateY(0)";
+            
+            // 恢复空闲动画
+            setTimeout(() => {
+                reel.classList.add("idle-mode");
+            }, 50);
         });
     }
 
@@ -924,115 +958,80 @@
     }
 
     function showWinnersModal(winners, prizeName) {
-        // 安全修复：清空并使用 textContent
-        modalWinner.textContent = "";
-        
-        // 激活背景灰度
-        document.body.classList.add("grayscale-bg");
-
-        // 构建弹窗内容
-        if (winners.length === 1) {
-            const w = winners[0];
-            const divContainer = document.createElement("div");
-            divContainer.className = "winner-single";
+        // 重置弹窗内容
+        const popup = document.getElementById("lottery-popup");
+        if (!popup) {
+            // 如果还没创建，动态创建弹窗结构
+            const div = document.createElement("div");
+            div.id = "lottery-popup";
+            div.className = "lottery-popup-container hidden";
+            div.innerHTML = `
+                <div class="lottery-popup">
+                    <div class="popup-header">
+                        <h2 class="award-name"></h2>
+                        <button class="close-btn-icon">×</button>
+                    </div>
+                    <div class="popup-body"></div>
+                    <div class="popup-footer">
+                        <button class="popup-btn popup-btn-close">关闭</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(div);
             
-            const divId = document.createElement("div");
-            divId.className = "winner-id";
-            divId.textContent = w.id;
-            
-            const divName = document.createElement("div");
-            divName.className = "winner-name";
-            divName.textContent = w.name;
-            divName.onclick = () => alert(`工号：${w.id}\n姓名：${w.name}\n奖项：${prizeName}`);
-            
-            divContainer.appendChild(divName);
-            divContainer.appendChild(divId);
-            
-            modalWinner.appendChild(divContainer);
-            modalPrize.textContent = prizeName;
-        } else {
-            const container = document.createElement("div");
-            container.className = "winners-grid";
-            
-            winners.forEach(w => {
-                const card = document.createElement("div");
-                card.className = "winner-card-modal";
-                card.onclick = () => alert(`工号：${w.id}\n姓名：${w.name}\n奖项：${prizeName}`);
-                
-                const divName = document.createElement("div");
-                divName.className = "name";
-                divName.textContent = w.name;
-                
-                const divId = document.createElement("div");
-                divId.className = "id";
-                divId.textContent = w.id;
-                
-                card.appendChild(divName);
-                card.appendChild(divId);
-                container.appendChild(card);
-            });
-            
-            modalWinner.appendChild(container);
-            modalPrize.textContent = prizeName;
+            // 绑定关闭事件
+            div.querySelector(".close-btn-icon").onclick = hideModal;
+            div.querySelector(".popup-btn-close").onclick = hideModal;
         }
+        
+        const container = document.getElementById("lottery-popup");
+        const awardNameEl = container.querySelector(".award-name");
+        const bodyEl = container.querySelector(".popup-body");
+        
+        awardNameEl.textContent = prizeName;
+        bodyEl.innerHTML = "";
+        
+        // 根据人数设置 grid 样式
+        // 1人：单卡片全宽
+        // 2-3人：一行2/3个
+        // 4-5人：两行
+        // 这里的样式由 CSS Grid 或 Flex 配合类名控制，这里简化处理，直接加卡片
+        // 动态添加 grid 类名以便 CSS 适配
+        const count = winners.length;
+        bodyEl.className = "popup-body";
+        if (count === 1) bodyEl.classList.add("layout-1");
+        else if (count === 2) bodyEl.classList.add("layout-2");
+        else if (count === 3) bodyEl.classList.add("layout-3");
+        else if (count === 4) bodyEl.classList.add("layout-4");
+        else if (count >= 5) bodyEl.classList.add("layout-5");
 
-        // 添加进度条
-        let progress = document.querySelector(".modal-progress");
-        if (!progress) {
-            progress = document.createElement("div");
-            progress.className = "modal-progress";
-            modal.querySelector(".modal-content").appendChild(progress);
-        }
-        progress.style.width = "100%";
+        winners.forEach(w => {
+            const card = document.createElement("div");
+            card.className = "winner-card-new";
+            
+            const nameDiv = document.createElement("div");
+            nameDiv.className = "winner-name-new";
+            nameDiv.textContent = w.name;
+            
+            const idDiv = document.createElement("div");
+            idDiv.className = "winner-id-new";
+            idDiv.textContent = w.id;
+            
+            card.appendChild(nameDiv);
+            card.appendChild(idDiv);
+            bodyEl.appendChild(card);
+        });
         
-        modal.classList.remove("hidden");
+        container.classList.remove("hidden");
+        // document.body.classList.add("grayscale-bg"); // 移除背景去色
         
-        // 触发特效
         triggerConfetti(prizeName);
-
-        // 3秒自动关闭逻辑
-        modalCountdown = 3000;
-        modalIsPaused = false;
-        if (modalAutoCloseTimer) clearTimeout(modalAutoCloseTimer);
-        if (modalProgressInterval) clearInterval(modalProgressInterval);
-
-        const startTime = Date.now();
-        const endTime = startTime + modalCountdown;
-        
-        // 绑定暂停事件
-        const content = modal.querySelector(".modal-content");
-        content.onmouseenter = () => { modalIsPaused = true; };
-        content.onmouseleave = () => { 
-            modalIsPaused = false; 
-            // 重新计算剩余时间，避免跳变，简单起见我们这里只暂停进度条，逻辑倒计时在 interval 里处理
-        };
-
-        let remaining = modalCountdown;
-        let lastTick = Date.now();
-
-        modalProgressInterval = setInterval(() => {
-            const now = Date.now();
-            const delta = now - lastTick;
-            lastTick = now;
-
-            if (!modalIsPaused) {
-                remaining -= delta;
-                const pct = Math.max(0, (remaining / modalCountdown) * 100);
-                progress.style.width = `${pct}%`;
-
-                if (remaining <= 0) {
-                    clearInterval(modalProgressInterval);
-                    hideModal();
-                }
-            }
-        }, 50);
     }
 
     function hideModal() {
-        modal.classList.add("hidden");
-        document.body.classList.remove("grayscale-bg");
-        if (modalProgressInterval) clearInterval(modalProgressInterval);
-        if (modalAutoCloseTimer) clearTimeout(modalAutoCloseTimer);
+        const popup = document.getElementById("lottery-popup");
+        if (popup) popup.classList.add("hidden");
+        // document.body.classList.remove("grayscale-bg"); // 移除背景去色
     }
 
     async function startDraw() {
@@ -1050,6 +1049,16 @@
             machineCountInput.value = String(count);
             renderMachines(count);
         }
+
+        // 停止空闲动画
+        state.machines.forEach(m => {
+            m.mainReels.forEach(reel => {
+                const reelDiv = reel.querySelector(".reel") || reel;
+                reelDiv.classList.remove("idle-mode");
+                // 强制重绘以确保动画移除生效
+                void reelDiv.offsetHeight;
+            });
+        });
 
         state.isSpinning = true;
         actionBtn.disabled = true;
@@ -1316,10 +1325,25 @@
             }
             startDraw();
         });
-        closeModalBtn.addEventListener("click", () => {
-            hideModal();
-            resetMainReels();
-            updateStatus();
+        if (closeModalBtn) {
+            closeModalBtn.addEventListener("click", () => {
+                hideModal();
+                resetMainReels();
+                updateStatus();
+            });
+        }
+    }
+
+    function togglePhotoWallAnimations(shouldPlay) {
+        ["left", "right"].forEach(key => {
+            const wall = state.photoWalls[key];
+            if (wall && wall.anim) {
+                if (shouldPlay) {
+                    if (wall.anim.playState !== 'running') wall.anim.play();
+                } else {
+                    if (wall.anim.playState !== 'paused') wall.anim.pause();
+                }
+            }
         });
     }
 
@@ -1347,6 +1371,9 @@
                 // 显示照片墙
                 if(leftWall) leftWall.classList.remove("hidden-left");
                 if(rightWall) rightWall.classList.remove("hidden-right");
+                
+                // 恢复动画
+                togglePhotoWallAnimations(true);
             } else {
                 if(drawEl) drawEl.style.transform = 'translateY(-30vh)'; // 上一页内容上浮
                 if(winnersEl) winnersEl.style.transform = 'translateY(0)';
@@ -1354,6 +1381,13 @@
                 // 隐藏照片墙
                 if(leftWall) leftWall.classList.add("hidden-left");
                 if(rightWall) rightWall.classList.add("hidden-right");
+                
+                // 延迟暂停动画，等待过渡完成
+                setTimeout(() => {
+                    if (currentPage === 1) {
+                        togglePhotoWallAnimations(false);
+                    }
+                }, 600);
             }
         }
 

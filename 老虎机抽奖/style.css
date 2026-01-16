@@ -46,9 +46,10 @@ body {
     z-index: 5;
     pointer-events: none;
     opacity: 0.95;
-    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0s;
     transform: translateX(0);
     display: none; /* 默认隐藏，由 JS 开启 */
+    visibility: visible;
 }
 
 .photo-wall.right {
@@ -58,10 +59,14 @@ body {
 
 .photo-wall.hidden-left {
     transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.5s;
 }
 
 .photo-wall.hidden-right {
     transform: translateX(100%);
+    visibility: hidden;
+    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.5s;
 }
 
 .photo-wall-viewport {
@@ -197,24 +202,26 @@ html, body {
     z-index: 10;
 }
 
+/* 修复老虎机左右未对齐 */
 .machines-container {
     flex: 1 1 auto;
     width: 100%;
-    /* height: 100%;  removed to allow flex to calculate height */
-    min-height: 0; /* crucial for flex child to shrink properly */
+    min-height: 0; 
     overflow: hidden;
     margin: 0;
-    position: relative; /* 改为相对定位，内部绝对定位 */
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
 }
 
 .big-slot-machine {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%); /* 初始居中 */
-    transform-origin: center center;
+    position: relative; /* 改为相对定位 */
+    top: auto;
+    left: auto;
+    transform: none; /* 移除 transform 偏移 */
     max-width: none;
-    margin: 0;
+    margin: 0 auto; /* 居中 */
     width: max-content;
     height: max-content;
 }
@@ -599,6 +606,15 @@ select {
     letter-spacing: 0.06em;
 }
 
+@keyframes idle-scroll {
+    0% { transform: translateY(0); }
+    100% { transform: translateY(-50%); } /* 滚动距离需要根据内容长度调整，这里假设重复了一次 */
+}
+
+.reel.idle-mode .reel-container {
+    animation: idle-scroll 3s linear infinite;
+}
+
 /* 适配小屏幕 */
 @media (max-width: 1400px) {
     .reel-frame-grid {
@@ -736,206 +752,274 @@ select {
     font-weight: 700;
 }
 
-/* 背景灰度处理 */
-.grayscale-bg > :not(.modal) {
-    filter: grayscale(100%) brightness(0.4);
-    transition: filter 0.5s ease;
-}
+/* --- New Lottery Popup Styles (Festive Version) --- */
 
-.modal {
+.lottery-popup-container {
     position: fixed;
     top: 0;
     left: 0;
     width: 100%;
     height: 100%;
-    background: rgba(0,0,0,0.6); /* 稍微降低遮罩不透明度，配合 filter */
+    background: rgba(40, 10, 10, 0.85); /* 深红色半透明遮罩，更喜庆 */
     display: flex;
     justify-content: center;
     align-items: center;
     z-index: 2000;
     opacity: 1;
     transition: opacity 0.3s;
+    backdrop-filter: blur(8px); /* 增加背景模糊 */
 }
 
-.modal.hidden {
+.lottery-popup-container.hidden {
     opacity: 0;
     pointer-events: none;
 }
 
-.modal-content {
-    background: linear-gradient(135deg, #d32f2f 0%, #b71c1c 100%);
-    padding: clamp(20px, 4vw, 40px);
-    border-radius: 30px;
-    text-align: center;
-    border: 8px solid var(--secondary-color);
-    box-shadow: 0 0 100px rgba(251, 192, 45, 0.4);
-    transform: scale(1);
-    transition: transform 0.3s;
-    width: 90vw;
+.lottery-popup {
+    background: #fffdf6; /* 暖色调背景 */
+    background-image: 
+        radial-gradient(circle at 50% 50%, rgba(211, 47, 47, 0.08) 0%, rgba(255, 0, 0, 0) 60%),
+        repeating-linear-gradient(45deg, rgba(255, 215, 0, 0.05) 0px, rgba(255, 215, 0, 0.05) 10px, transparent 10px, transparent 20px);
+    border-radius: 24px;
+    border: 4px solid #ffd700; /* 金色边框 */
+    box-shadow: 
+        0 0 0 6px #b71c1c, /* 双层边框：金+红 */
+        0 20px 60px rgba(0,0,0,0.6),
+        0 0 40px rgba(255, 215, 0, 0.5); /* 金色光晕 */
+    width: 90%; 
     max-width: 1200px;
-    height: 80vh;
-    max-height: 800px;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    position: relative;
-    box-sizing: border-box;
+    overflow: hidden;
+    animation: popInSpring 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.modal-header {
-    flex: 0 0 auto;
-    margin-bottom: 20px;
+@keyframes popInSpring {
+    0% { transform: scale(0.8); opacity: 0; }
+    100% { transform: scale(1); opacity: 1; }
 }
 
-.modal-body {
-    flex: 1 1 auto;
+@media (min-width: 768px) {
+    .lottery-popup {
+        width: 70%; /* PC端 */
+    }
+}
+
+/* 头部 */
+.popup-header {
+    height: 70px;
+    padding: 0 20px;
     display: flex;
-    flex-direction: column;
     justify-content: center;
     align-items: center;
-    overflow: hidden;
-}
-
-.modal-footer {
-    flex: 0 0 auto;
-    margin-top: 20px;
-}
-
-.modal.hidden .modal-content {
-    transform: scale(0.7);
-}
-
-.close-btn {
-    position: absolute;
-    top: 20px;
-    right: 35px;
-    font-size: 3.5rem;
-    cursor: pointer;
-    color: rgba(255, 255, 255, 0.7);
-    transition: color 0.2s;
+    position: relative;
+    background: linear-gradient(180deg, #d32f2f 0%, #b71c1c 100%);
+    border-bottom: 2px solid #ffd700;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.2);
     z-index: 10;
 }
 
-.close-btn:hover {
-    color: #fff;
-}
-
-#modal-title {
-    color: var(--secondary-color);
-    font-size: clamp(2rem, 4vw, 4.5rem);
+.award-name {
     margin: 0;
-    text-shadow: 3px 3px 6px rgba(0,0,0,0.5);
-    line-height: 1.2;
+    font-size: 2.2rem;
+    color: #ffd700; /* 金色文字 */
+    font-weight: 900;
+    text-align: center;
+    text-shadow: 0 2px 4px rgba(0,0,0,0.5), 0 0 10px rgba(255, 215, 0, 0.5);
+    letter-spacing: 2px;
 }
 
-/* 单人中奖展示优化 */
-.winner-single {
+.close-btn-icon {
+    position: absolute;
+    right: 20px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: rgba(0,0,0,0.2);
+    border: 1px solid rgba(255,215,0,0.3);
+    border-radius: 50%;
+    width: 36px;
+    height: 36px;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    height: 100%;
-    animation: zoomIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-}
-
-.winner-name {
-    font-size: clamp(4rem, 12vw, 10rem);
-    color: #fff;
-    margin: 10px 0;
-    font-weight: 900;
-    text-shadow: 0 0 20px rgba(251, 192, 45, 0.6);
-    font-family: 'Segoe UI', sans-serif;
-    line-height: 1.1;
+    font-size: 1.5rem;
+    color: #ffd700;
     cursor: pointer;
-    transition: transform 0.2s;
+    line-height: 1;
+    padding: 0;
+    transition: all 0.2s;
 }
 
-.winner-name:hover {
-    transform: scale(1.05);
-    text-shadow: 0 0 30px rgba(251, 192, 45, 0.9);
+.close-btn-icon:hover {
+    background: rgba(255,215,0,0.2);
+    transform: translateY(-50%) rotate(90deg);
+    color: #fff;
 }
 
-.winner-id {
-    font-size: clamp(1.5rem, 4vw, 3.5rem);
-    color: rgba(255, 255, 255, 0.9);
-    margin-bottom: 8px;
-    font-family: 'Courier New', monospace;
-    letter-spacing: 3px;
-}
-
-/* 多人中奖展示优化 */
-.winners-grid {
+/* 主体 */
+.popup-body {
+    padding: 30px;
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     align-content: center;
-    gap: 20px;
-    width: 100%;
-    height: 100%;
+    gap: 20px; /* 卡片间距 */
     overflow-y: auto;
-    padding: 10px;
+    max-height: 60vh;
+    background: transparent;
 }
 
-.winner-card-modal {
-    background: rgba(255, 255, 255, 0.1);
-    border: 2px solid rgba(251, 192, 45, 0.3);
-    border-radius: 15px;
-    padding: 15px 25px;
-    text-align: center;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    min-width: 180px;
+/* 卡片通用样式 */
+.winner-card-new {
+    background: linear-gradient(135deg, #fff 0%, #fff8e1 100%);
+    border: 2px solid #ffd700;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    box-sizing: border-box;
+    transition: transform 0.2s;
+    box-shadow: 0 8px 20px rgba(183, 28, 28, 0.15);
+    position: relative;
+    overflow: hidden;
 }
 
-.winner-card-modal:hover {
-    background: rgba(251, 192, 45, 0.2);
-    border-color: rgba(251, 192, 45, 0.8);
-    transform: translateY(-5px);
-    box-shadow: 0 10px 20px rgba(0,0,0,0.3);
-}
-
-.winner-card-modal .id {
-    font-size: clamp(1rem, 2vw, 1.4rem);
-    color: rgba(255,255,255,0.8);
-    font-family: monospace;
-    margin-bottom: 5px;
-}
-
-.winner-card-modal .name {
-    font-size: clamp(1.5rem, 3vw, 2.5rem);
-    color: #fff;
-    font-weight: 900;
-}
-
-.prize-name {
-    font-size: clamp(1.2rem, 2.5vw, 2rem);
-    color: #3e2723;
-    font-weight: bold;
-    background: var(--secondary-color);
-    display: inline-block;
-    padding: 8px 30px;
-    border-radius: 50px;
-    box-shadow: 0 6px 9px rgba(0,0,0,0.2);
-}
-
-/* 进度条 */
-.modal-progress {
+.winner-card-new::before {
+    content: "";
     position: absolute;
-    bottom: 0;
+    top: 0;
     left: 0;
-    height: 6px;
-    background: var(--secondary-color);
     width: 100%;
-    transform-origin: left;
-    transition: width linear;
+    height: 4px;
+    background: #d32f2f;
 }
 
-.modal-content:hover .modal-progress {
-    animation-play-state: paused;
+.winner-name-new {
+    color: #d32f2f; /* 红色姓名 */
+    font-size: 2rem;
+    font-weight: 900;
+    margin-bottom: 5px;
+    width: 100%;
+    text-align: center;
+    height: 55%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    text-shadow: 0 1px 1px rgba(0,0,0,0.1);
 }
 
-@keyframes zoomIn {
-    0% { transform: scale(0.5); opacity: 0; }
-    100% { transform: scale(1); opacity: 1; }
+.winner-id-new {
+    color: #888;
+    font-size: 1.2rem;
+    font-family: 'Courier New', monospace;
+    width: 100%;
+    text-align: center;
+    height: 45%;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    font-weight: 600;
 }
+
+/* 布局适配逻辑 */
+
+/* 1人 */
+.popup-body.layout-1 .winner-card-new {
+    width: 100%;
+    height: 120px;
+}
+@media (min-width: 768px) {
+    .popup-body.layout-1 .winner-card-new {
+        width: 360px;
+        height: 160px;
+        transform: scale(1.1); /* 单人放大 */
+    }
+    .popup-body.layout-1 .winner-name-new { font-size: 3rem; }
+    .popup-body.layout-1 .winner-id-new { font-size: 1.8rem; }
+}
+
+/* 2-3人 */
+.popup-body.layout-2 .winner-card-new,
+.popup-body.layout-3 .winner-card-new {
+    width: 100%; /* 移动端垂直排列 */
+    height: 90px;
+}
+@media (min-width: 768px) {
+    .popup-body.layout-2 .winner-card-new,
+    .popup-body.layout-3 .winner-card-new {
+        width: 240px; /* PC端横向排列 */
+        height: 110px;
+    }
+}
+
+/* 4-5人 */
+.popup-body.layout-4 .winner-card-new,
+.popup-body.layout-5 .winner-card-new {
+    width: 100%; /* 移动端垂直排列 */
+    height: 80px;
+}
+@media (min-width: 768px) {
+    .popup-body.layout-4 .winner-card-new,
+    .popup-body.layout-5 .winner-card-new {
+        width: 220px; /* PC端多行排列 */
+        height: 100px;
+    }
+}
+
+/* 底部 */
+.popup-footer {
+    height: 70px;
+    padding: 0 20px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 15px;
+    border-top: 1px solid rgba(255, 215, 0, 0.3);
+    background: rgba(255, 255, 255, 0.5);
+}
+
+@media (min-width: 768px) {
+    .popup-footer {
+        height: 80px;
+    }
+}
+
+.popup-btn {
+    padding: 10px 30px;
+    border: none;
+    border-radius: 50px;
+    font-size: 1.1rem;
+    font-weight: bold;
+    cursor: pointer;
+    color: #FFFFFF; /* 文字色（按钮） */
+    transition: all 0.2s;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+}
+
+.popup-btn-close {
+    background: linear-gradient(180deg, #ffd740 0%, #f9a825 100%);
+    color: #3e2723;
+    border: 1px solid #ffca28;
+}
+.popup-btn-close:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 12px rgba(0,0,0,0.2);
+    filter: brightness(1.1);
+}
+
+.popup-btn-action {
+    background-color: #E63946; /* 按钮背景（查看/抽奖） */
+}
+.popup-btn-action:hover {
+    background-color: #D12F3C;
+}
+
+/* 移除背景去色效果 */
+/* .grayscale-bg > :not(.lottery-popup-container):not(script):not(style) {
+    filter: grayscale(100%) brightness(0.4);
+    transition: filter 0.5s ease;
+} */
+
+
 
