@@ -41,6 +41,9 @@
                     <input type="file" id="excel-upload" accept=".xlsx, .xls" />
                     <div id="file-name" class="file-name-display">未选择文件</div>
                 </div>
+                <div class="sidebar-hint" style="margin-top: 10px;">
+                    总人数：<span id="total-participants-count">0</span> | 已中奖：<span id="total-winners-count">0</span>
+                </div>
             </div>
 
             <div class="config-group">
@@ -64,6 +67,10 @@
                 <h3>🎁 奖项设置</h3>
                 <label for="prize-selector">选择奖项：</label>
                 <select id="prize-selector"></select>
+                <label class="toggle-item" style="margin-top: 10px;">
+                    <input type="checkbox" id="allow-repeat-winner">
+                    允许重复中奖
+                </label>
                 <div class="sidebar-hint">
                     剩余名额：<span id="sidebar-prize-left">0</span>
                 </div>
@@ -75,9 +82,29 @@
                 <input type="number" id="machine-count" value="3" min="1" max="5" step="1">
                 <label for="spin-duration" style="margin-top: 10px;">动画时长(秒)：</label>
                 <input type="number" id="spin-duration" value="5" min="2" max="20" step="1">
+                <label class="toggle-item" style="margin-top: 10px;">
+                    <input type="checkbox" id="sound-toggle" checked>
+                    启用音效
+                </label>
                 <div class="sidebar-hint">
                     每次点击会同时抽取对应数量的中奖者
                 </div>
+            </div>
+
+            <div class="config-group">
+                <h3>🔊 音效设置</h3>
+                <label class="toggle-item">
+                    <input type="checkbox" id="sound-lever-toggle">
+                    启用拉杆音效
+                </label>
+                <label class="toggle-item" style="margin-top: 5px;">
+                    <input type="checkbox" id="sound-spin-toggle">
+                    启用转盘音效
+                </label>
+                <label class="toggle-item" style="margin-top: 5px;">
+                    <input type="checkbox" id="sound-win-toggle">
+                    启用中奖音效
+                </label>
             </div>
 
             <div class="config-group">
@@ -88,6 +115,8 @@
                 </label>
                 <label for="photo-wall-cols" style="margin-top: 10px;">列数(1-9)：</label>
                 <input type="number" id="photo-wall-cols" value="3" min="1" max="9" step="1">
+                <label for="photo-wall-width" style="margin-top: 10px;">宽度占比(%)：</label>
+                <input type="number" id="photo-wall-width" value="23" min="10" max="50" step="1">
             </div>
         </div>
     </div>

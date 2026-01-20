@@ -1,8 +1,8 @@
 (function () {
-    const REEL_COUNT = 8;
-    const MAIN_REPEAT = 36;
-    const MAIN_ITEM_HEIGHT = 156;
-    const CHAR_SET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const REEL_COUNT = 8;// 列数
+    const MAIN_REPEAT = 36;// 主循环次数
+    const MAIN_ITEM_HEIGHT = 156;// 主循环项高度
+    const CHAR_SET = "0123456789";
     
     // 状态持久化 Key
     const STORAGE_KEY_PRIZES = "lottery_prizes_v1";
@@ -11,6 +11,54 @@
     // const STORAGE_KEY_PARTICIPANTS = "lottery_participants_v1"; // 可选：如果需要持久化名单
 
     let prizes = []; // 替代原 data.js 中的全局变量
+
+    // 音效控制器
+    const audioController = {
+        spin: new Audio('wav/抽奖转盘声.mp3'),
+        win: new Audio('wav/中奖音效.mp3'),
+        lever: new Audio('wav/拉杆声.mp3'),
+        init() {
+            this.spin.loop = true;
+            this.spin.volume = 0.6;
+            this.win.volume = 1.0;
+            this.lever.volume = 1.0;
+        },
+        playSpin() {
+            if (typeof state !== 'undefined' && !state.soundEnabled.spin) return;
+            this.spin.currentTime = 0;
+            this.spin.volume = 0.6;
+            this.spin.play().catch(e => console.warn('Audio play failed', e));
+        },
+        stopSpin() {
+            if (typeof state !== 'undefined' && !state.soundEnabled.spin) {
+                this.spin.pause();
+                this.spin.currentTime = 0;
+                return;
+            }
+            // 简单的淡出效果
+            const fade = setInterval(() => {
+                if (this.spin.volume > 0.05) {
+                    this.spin.volume = Math.max(0, this.spin.volume - 0.1);
+                } else {
+                    clearInterval(fade);
+                    this.spin.pause();
+                    this.spin.currentTime = 0;
+                    this.spin.volume = 0.6;
+                }
+            }, 50);
+        },
+        playWin() {
+            if (typeof state !== 'undefined' && !state.soundEnabled.win) return;
+            this.win.currentTime = 0;
+            this.win.play().catch(e => console.warn('Audio play failed', e));
+        },
+        playLever() {
+            if (typeof state !== 'undefined' && !state.soundEnabled.lever) return;
+            this.lever.currentTime = 0;
+            this.lever.play().catch(e => console.warn('Audio play failed', e));
+        }
+    };
+    audioController.init();
 
     const sidebarToggle = document.getElementById("sidebar-toggle");
     const sidebar = document.getElementById("sidebar");
@@ -22,6 +70,10 @@
     const machineCountInput = document.getElementById("machine-count");
     const spinDurationInput = document.getElementById("spin-duration");
     const photoWallToggle = document.getElementById("photo-wall-toggle");
+    const soundLeverToggle = document.getElementById("sound-lever-toggle");
+    const soundSpinToggle = document.getElementById("sound-spin-toggle");
+    const soundWinToggle = document.getElementById("sound-win-toggle");
+    const allowRepeatWinnerToggle = document.getElementById("allow-repeat-winner");
     const sidebarPrizeLeft = document.getElementById("sidebar-prize-left");
     const exportBtn = document.getElementById("export-btn");
     const importInput = document.getElementById("import-json");
@@ -42,7 +94,11 @@
     const modalPrize = document.getElementById("modal-prize");
 
     const photoWallColsInput = document.getElementById("photo-wall-cols");
+    const photoWallWidthInput = document.getElementById("photo-wall-width");
     
+    const totalParticipantsCount = document.getElementById("total-participants-count");
+    const totalWinnersCount = document.getElementById("total-winners-count");
+
     // ...existing code...
     
     const state = {
@@ -52,9 +108,16 @@
         isSpinning: false,
         machineCount: 3,
         spinDuration: 5,
+        soundEnabled: {
+            spin: false,
+            win: false,
+            lever: false
+        },
         machines: [],
         photoWallEnabled: false,
         photoWallCols: 3,
+        photoWallWidth: 23,
+        allowRepeatWinner: false,
         photoWallUrls: [],
         photoWallResizeTimer: null,
         photoWalls: {
@@ -70,7 +133,10 @@
                 STORAGE_KEY_SETTINGS,
                 JSON.stringify({ 
                     photoWallEnabled: !!state.photoWallEnabled,
-                    photoWallCols: state.photoWallCols
+                    photoWallCols: state.photoWallCols,
+                    photoWallWidth: state.photoWallWidth,
+                    allowRepeatWinner: !!state.allowRepeatWinner,
+                    soundEnabled: state.soundEnabled
                 })
             );
         } catch {}
@@ -83,6 +149,14 @@
             const parsed = JSON.parse(saved);
             if (typeof parsed?.photoWallEnabled === "boolean") state.photoWallEnabled = parsed.photoWallEnabled;
             if (Number.isFinite(parsed?.photoWallCols)) state.photoWallCols = clampInt(parsed.photoWallCols, 1, 9, 3);
+            if (Number.isFinite(parsed?.photoWallWidth)) state.photoWallWidth = clampInt(parsed.photoWallWidth, 10, 50, 23);
+            if (typeof parsed?.allowRepeatWinner === "boolean") state.allowRepeatWinner = parsed.allowRepeatWinner;
+            
+            if (parsed?.soundEnabled) {
+                if (typeof parsed.soundEnabled.spin === "boolean") state.soundEnabled.spin = parsed.soundEnabled.spin;
+                if (typeof parsed.soundEnabled.win === "boolean") state.soundEnabled.win = parsed.soundEnabled.win;
+                if (typeof parsed.soundEnabled.lever === "boolean") state.soundEnabled.lever = parsed.soundEnabled.lever;
+            }
         } catch {}
     }
 
@@ -117,6 +191,18 @@
             // 我们需要确保存的时候存对了结构
             addWinnerToUI(w.winner, w.prizeName, false);
         });
+    }
+
+    function applyNoRepeatFilter() {
+        if (state.allowRepeatWinner) return;
+        if (!Array.isArray(state.participants) || state.participants.length === 0) return;
+        const wonIds = new Set(
+            (state.winners || [])
+                .map((w) => String(w?.winner?.id ?? "").trim())
+                .filter(Boolean)
+        );
+        if (wonIds.size === 0) return;
+        state.participants = state.participants.filter((p) => !wonIds.has(String(p?.id ?? "").trim()));
     }
 
     function clampInt(value, min, max, fallback) {
@@ -283,6 +369,10 @@
         const cols = state.photoWallCols || 3;
         leftEl.style.setProperty("--photo-wall-cols", cols);
         rightEl.style.setProperty("--photo-wall-cols", cols);
+
+        const widthVal = state.photoWallWidth || 23;
+        leftEl.style.setProperty("--photo-wall-width", widthVal + "vw");
+        rightEl.style.setProperty("--photo-wall-width", widthVal + "vw");
 
         const leftViewport = leftEl.querySelector(".photo-wall-viewport");
         const viewportHeight = leftViewport ? leftViewport.clientHeight : window.innerHeight;
@@ -471,6 +561,38 @@
         if (prizeCountInfo) prizeCountInfo.textContent = String(prize?.count ?? 0);
         sidebarPrizeLeft.textContent = String(prize?.count ?? 0);
         if (poolCountInfo) poolCountInfo.textContent = String(state.participants.length);
+        
+        // 更新总人数和中奖人数显示
+        if (totalParticipantsCount) {
+             // 总人数 = 当前奖池人数 + 已中奖人数（如果不允许重复，state.participants 会减少）
+             // 如果允许重复，state.participants 保持不变
+             // 这里逻辑稍微有点绕，取决于我们定义的“总人数”是最初导入的人数，还是当前池子里的
+             // 按照常规理解，“总人数”应该是参与抽奖的总基数。
+             // 
+             // 在不允许重复模式下：state.participants 会被 filter 掉中奖者。
+             // 所以总人数 = state.participants.length + state.winners.length
+             // 
+             // 在允许重复模式下：state.participants 包含所有人。
+             // 所以总人数 = state.participants.length
+             
+             let total = state.participants.length;
+             if (!state.allowRepeatWinner) {
+                 // 简单相加可能不准确，如果有人还没中奖就被移除了（虽然目前逻辑不会）
+                 // 或者为了准确，我们可以在导入时记录一个 initialCount
+                 // 或者取并集
+                 // 最简单的方式：
+                 const uniqueIds = new Set([
+                    ...state.participants.map(p => p.id),
+                    ...state.winners.map(w => w.winner.id)
+                 ]);
+                 total = uniqueIds.size;
+             }
+             totalParticipantsCount.textContent = String(total);
+        }
+        if (totalWinnersCount) {
+            totalWinnersCount.textContent = String(state.winners.length);
+        }
+
         updateButtonStatus();
     }
 
@@ -651,7 +773,7 @@
         return MAIN_ITEM_HEIGHT;
     }
 
-    function spinMachine(machine, winner, machineIndex) {
+    async function spinMachine(machine, winner, machineIndex) {
         const displayId = normalizeIdTo8(winner.id);
         const targetChars = displayId.split("");
         // 基础动画时长
@@ -661,22 +783,23 @@
         const overshootPositions = []; // 新增：过冲位置
         const durations = [];
         const delays = []; 
+        const reboundDurations = [];
 
         const itemHeight = machine.mainReels[0] ? getReelItemHeight(machine.mainReels[0]) : MAIN_ITEM_HEIGHT;
-        const lastReelExtraTime = Math.floor(Math.random() * 900);
+        const lastReelExtraTime = Math.floor(Math.random() * 500);
 
-        // 计算机器级别的额外时长（实现逐个拉开差距）
-        const minMachineExtra = 300;
-        const maxMachineExtra = 3000;
-        let machineExtraTime = 0;
+        // 优化2：转盘归位的时间改为从第一个转盘开始到最后一个（跨机器连续）
+        const REEL_DELAY_MS = 600;
+        // 每台机器之间的间隔 = (单台机器转盘数 * 转盘间隔) + 额外缓冲
+        const MACHINE_DELAY_MS = (REEL_COUNT * REEL_DELAY_MS) + 1000;
         
-        if (state.machines.length > 1 && machineIndex > 0) {
-            const count = state.machines.length - 1;
-            const progress = (machineIndex - 1) / (count - 1 || 1);
-            machineExtraTime = minMachineExtra + progress * (maxMachineExtra - minMachineExtra);
-        }
+        const machineExtraTime = machineIndex * MACHINE_DELAY_MS;
 
-        machine.mainReels.forEach((reel, reelIndex) => {
+        // 优化1：点击抽奖时卡顿 -> 将同步 DOM 生成改为异步
+        const reelPromises = machine.mainReels.map(async (reel, reelIndex) => {
+            // 让出主线程，防止 UI 卡顿
+            await new Promise(resolve => setTimeout(resolve, 0));
+
             const container = reel.querySelector(".reel-container");
             const currentItem = container.lastElementChild;
             const startChar = currentItem ? currentItem.textContent : randomChar();
@@ -689,7 +812,7 @@
 
             const currentCount = container.querySelectorAll(".reel-item").length;
             
-            const reelExtraTime = reelIndex * 600;
+            const reelExtraTime = reelIndex * REEL_DELAY_MS;
             let totalDuration = baseDuration + machineExtraTime + reelExtraTime;
             if (reelIndex === REEL_COUNT - 1) totalDuration += lastReelExtraTime;
             
@@ -721,7 +844,6 @@
             }
 
             // 2. 新增：生成回弹（过冲）所需的额外字符
-            // 模拟真实滚轮停止前的“冲过头”效果
             const reboundCount = 2; // 冲过 2 个位
             for (let k = 1; k <= reboundCount + 2; k++) { // 多预留一点 buffer
                 const div = document.createElement("div");
@@ -731,53 +853,64 @@
                 fragment.appendChild(div);
             }
 
+            // --- 关键修改：在准备好 DOM 之后，再停止空闲动画并开始 JS 动画 ---
+            const reelDiv = reel.querySelector(".reel") || reel;
+            reelDiv.classList.remove("idle-mode");
+            void reelDiv.offsetHeight; // 强制重绘
+
             container.appendChild(fragment);
 
             // 最终停止位置（对应 target 字符）
-            // 公式：- (currentCount + spinLength - 1) * itemHeight
             const finalPos = -((currentCount + spinLength - 1) * itemHeight);
             targetPositions[reelIndex] = finalPos;
             
-            // 过冲位置（再往下滚 visualReboundDistance 个单位）
-            // 随机回弹距离：0.2 到 0.7 个字符高度，模拟不同滚轮的惯性差异
-            const visualReboundDistance = 0.2 + Math.random() * 0.5;
+            // 过冲位置
+            let visualReboundDistance = 0.2 + Math.random() * 0.5;
+            if (Math.random() > 0.5) {
+                visualReboundDistance = -visualReboundDistance;
+            }
             overshootPositions[reelIndex] = finalPos - (visualReboundDistance * itemHeight);
             
             delays[reelIndex] = 50; 
+            
+            reboundDurations[reelIndex] = 100 + Math.floor(Math.random() * 300);
         });
+
+        await Promise.all(reelPromises);
+
+        // 计算所有转盘停止滚动的最晚时间（过冲阶段结束）
+        // 以确保回弹动画统一开始
+        let maxOvershootEndTime = 0;
+        durations.forEach((d, i) => {
+            const t = delays[i] + d;
+            if (t > maxOvershootEndTime) maxOvershootEndTime = t;
+        });
+
+        // 统一的回弹开始时间
+        const bounceStartTime = maxOvershootEndTime + 30; 
 
         let maxEndTime = 0;
 
         machine.mainReels.forEach((reel, reelIndex) => {
             reel.offsetHeight; // 触发重绘
             
-            // 随机回弹时长：0.1秒 ~ 0.4秒
-            // 配合随机距离，产生不可预测的回弹速率
-            const thisReboundDuration = 100 + Math.floor(Math.random() * 300);
-            
-            // 记录该卷轴的结束时间
-            const thisEndTime = delays[reelIndex] + durations[reelIndex] + thisReboundDuration;
-            if (thisEndTime > maxEndTime) maxEndTime = thisEndTime;
-
+            // 阶段1：减速滚动到过冲位置（模拟摩擦力减速）
             window.setTimeout(() => {
-                // 阶段1：减速滚动到过冲位置（模拟摩擦力减速）
                 // 优化曲线：使用 cubic-bezier(0.12, 0.8, 0.3, 1) 让刹车过程更绵长平滑
                 reel.style.transition = `transform ${durations[reelIndex]}ms cubic-bezier(0.12, 0.8, 0.3, 1)`;
                 reel.style.transform = `translateY(${overshootPositions[reelIndex]}px)`;
             }, delays[reelIndex]);
 
-            const bounceStartTime = delays[reelIndex] + durations[reelIndex];
-
+            // 阶段2：回弹到最终位置 (所有转盘统一时间开始)
             window.setTimeout(() => {
-                // 阶段2：回弹到最终位置
-                // 极慢速回弹，保持平滑，模拟真实滚轮的惯性，四个参数分别是：
-                // 0.2：开始时的速度（这里设为0.2是因为我们在阶段1已经减速到0.8，所以这里设为0.2是为了模拟真实滚轮的惯性）
-                // 0.9：结束时的速度（这里设为0.9是因为我们希望滚轮在过冲位置停止时，速度变慢，模拟真实滚轮的惯性）
-                // 0.05：回弹时间（这里设为0.05是因为我们希望回弹时间较短，模拟真实滚轮的惯性）
-                // 1：回弹曲线（这里设为1是因为我们希望回弹曲线平滑，模拟真实滚轮的惯性）
-                reel.style.transition = `transform ${thisReboundDuration}ms cubic-bezier(0.2, 0.9, 0.05, 1)`;
+                // 极慢速回弹，保持平滑
+                reel.style.transition = `transform ${reboundDurations[reelIndex]}ms cubic-bezier(0.2, 0.9, 0.05, 1)`;
                 reel.style.transform = `translateY(${targetPositions[reelIndex]}px)`;
             }, bounceStartTime);
+
+            // 计算该转盘动画总结束时间
+            const thisEndTime = bounceStartTime + reboundDurations[reelIndex];
+            if (thisEndTime > maxEndTime) maxEndTime = thisEndTime;
         });
 
         return new Promise((resolve) => window.setTimeout(resolve, maxEndTime + 200));
@@ -1064,15 +1197,30 @@
         actionBtn.disabled = true;
         actionBtn.textContent = "抽奖中...";
 
+        // 播放拉杆音效
+    audioController.playLever();
+    
+    // 延迟一小段时间，模拟拉杆动作 (已移除，以消除停滞感)
+    // await new Promise(resolve => setTimeout(resolve, 600));
+
+    // 播放转盘音效
+        audioController.playSpin();
+
         const winners = pickWinners(count);
         
         // 使用 map 创建所有 promise，但 spinMachine 内部利用 machineIndex 实现相位差
         // 这里不需要额外的 await sleep，因为 spinMachine 内部已经根据 idx 计算了 delays
         await Promise.all(winners.map((w, idx) => spinMachine(state.machines[idx], w, idx)));
 
+        // 停止转盘音效，播放中奖音效
+        audioController.stopSpin();
+        audioController.playWin();
+
         // 抽奖结束后的数据处理
-        const winnerIds = new Set(winners.map((w) => w.id));
-        state.participants = state.participants.filter((p) => !winnerIds.has(p.id));
+        if (!state.allowRepeatWinner) {
+            const winnerIds = new Set(winners.map((w) => w.id));
+            state.participants = state.participants.filter((p) => !winnerIds.has(p.id));
+        }
         prize.count -= winners.length;
 
         // 更新状态并保存
@@ -1161,6 +1309,18 @@
             state.currentPrizeIndex = Number(e.target.value);
             updateStatus();
         });
+        
+        if (allowRepeatWinnerToggle) {
+            allowRepeatWinnerToggle.checked = !!state.allowRepeatWinner;
+            allowRepeatWinnerToggle.addEventListener("change", (e) => {
+                state.allowRepeatWinner = !!e.target.checked;
+                saveSettings();
+                if (!state.allowRepeatWinner) {
+                    applyNoRepeatFilter();
+                    updateStatus();
+                }
+            });
+        }
 
         if (clearWinnersBtn) {
             clearWinnersBtn.addEventListener("click", () => {
@@ -1185,6 +1345,26 @@
             e.target.value = String(next);
             state.spinDuration = next;
         });
+
+        // 音效开关监听
+        if (soundLeverToggle) {
+            soundLeverToggle.addEventListener("change", (e) => {
+                state.soundEnabled.lever = !!e.target.checked;
+                saveSettings();
+            });
+        }
+        if (soundSpinToggle) {
+            soundSpinToggle.addEventListener("change", (e) => {
+                state.soundEnabled.spin = !!e.target.checked;
+                saveSettings();
+            });
+        }
+        if (soundWinToggle) {
+            soundWinToggle.addEventListener("change", (e) => {
+                state.soundEnabled.win = !!e.target.checked;
+                saveSettings();
+            });
+        }
 
         if (photoWallToggle) {
             photoWallToggle.addEventListener("change", (e) => {
@@ -1221,6 +1401,7 @@
                     return true;
                 });
 
+                applyNoRepeatFilter();
                 window.alert(`成功导入 ${state.participants.length} 人！`);
                 resetMainReels();
                 updateStatus();
@@ -1239,7 +1420,10 @@
                 settings: {
                     machineCount: state.machineCount,
                     spinDuration: state.spinDuration,
-                    photoWallEnabled: !!state.photoWallEnabled
+                    photoWallEnabled: !!state.photoWallEnabled,
+                    photoWallCols: state.photoWallCols,
+                    photoWallWidth: state.photoWallWidth,
+                    allowRepeatWinner: !!state.allowRepeatWinner,
                 }
             };
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -1287,9 +1471,15 @@
                                 state.photoWallCols = clampInt(data.settings.photoWallCols, 1, 9, 3);
                                 if (photoWallColsInput) photoWallColsInput.value = String(state.photoWallCols);
                             }
+                            if (typeof data.settings.allowRepeatWinner === "boolean") {
+                                state.allowRepeatWinner = data.settings.allowRepeatWinner;
+                                if (allowRepeatWinnerToggle) allowRepeatWinnerToggle.checked = !!state.allowRepeatWinner;
+                            }
                             saveSettings();
                             setupPhotoWalls();
                         }
+                        
+                        applyNoRepeatFilter();
 
                         // 保存到本地
                         saveState();
@@ -1354,6 +1544,9 @@
         let isScrolling = false;
         let lastTime = 0;
         const scrollDelay = 600; // 页面切换冷却时间
+        const TRANS_DEFAULT_MS = 300;
+        const TRANS_PHOTO_MS = 900; // 开启照片墙时，从中奖名单返回抽奖页的过渡时间加长
+        let lastScrollTransitionMs = TRANS_DEFAULT_MS;
         
         // Parallax Elements
         const drawEl = document.querySelector("#page-draw .container");
@@ -1373,11 +1566,12 @@
                 if(rightWall) rightWall.classList.remove("hidden-right");
                 
                 // 恢复动画 - 延迟执行，避免与侧边栏滑入动画冲突导致卡顿
+                const resumeDelay = Math.max(lastScrollTransitionMs, 600);
                 setTimeout(() => {
                     if (currentPage === 0) {
                         togglePhotoWallAnimations(true);
                     }
-                }, 600);
+                }, resumeDelay);
             } else {
                 if(drawEl) drawEl.style.transform = 'translateY(-30vh)'; // 上一页内容上浮
                 if(winnersEl) winnersEl.style.transform = 'translateY(0)';
@@ -1387,11 +1581,12 @@
                 if(rightWall) rightWall.classList.add("hidden-right");
                 
                 // 延迟暂停动画，等待过渡完成
+                const pauseDelay = Math.max(lastScrollTransitionMs, 600);
                 setTimeout(() => {
                     if (currentPage === 1) {
                         togglePhotoWallAnimations(false);
                     }
-                }, 600);
+                }, pauseDelay);
             }
         }
 
@@ -1399,7 +1594,16 @@
             if (index < 0) index = 0;
             if (index > 1) index = 1;
             
+            const prev = currentPage;
             currentPage = index;
+
+            // 根据场景动态设置滚动过渡时长
+            // 当从中奖名单页返回抽奖页，且启用照片墙时，延长过渡时间
+            const needLongTransition = (prev === 1 && index === 0 && !!state.photoWallEnabled);
+            lastScrollTransitionMs = needLongTransition ? TRANS_PHOTO_MS : TRANS_DEFAULT_MS;
+            scrollContainer.style.transition = `transform ${lastScrollTransitionMs}ms ease-in-out`;
+            document.documentElement.style.setProperty("--photo-wall-slide-duration", `${Math.max(500, lastScrollTransitionMs)}ms`);
+
             scrollContainer.style.transform = `translateY(-${index * 100}vh)`;
             
             updateParallax();
@@ -1501,6 +1705,12 @@
         spinDurationInput.value = String(state.spinDuration);
         loadSettings();
         if (photoWallToggle) photoWallToggle.checked = !!state.photoWallEnabled;
+        
+        // 初始化音效开关 UI
+        if (soundLeverToggle) soundLeverToggle.checked = !!state.soundEnabled.lever;
+        if (soundSpinToggle) soundSpinToggle.checked = !!state.soundEnabled.spin;
+        if (soundWinToggle) soundWinToggle.checked = !!state.soundEnabled.win;
+
         if (photoWallColsInput) {
             photoWallColsInput.value = String(state.photoWallCols || 3);
             photoWallColsInput.addEventListener("change", (e) => {
@@ -1509,6 +1719,27 @@
                 state.photoWallCols = next;
                 saveSettings();
                 setupPhotoWalls(); // 重新初始化照片墙以应用新列数
+            });
+        }
+
+        if (photoWallWidthInput) {
+            photoWallWidthInput.value = String(state.photoWallWidth || 23);
+            photoWallWidthInput.addEventListener("input", (e) => {
+                const next = clampInt(e.target.value, 10, 50, state.photoWallWidth);
+                // e.target.value = String(next); // 实时输入时不强制重写 value，以免影响用户输入体验（比如删空时）
+                state.photoWallWidth = next;
+                
+                const leftEl = document.getElementById("photo-wall");
+                const rightEl = document.getElementById("photo-wall-right");
+                if (leftEl) leftEl.style.setProperty("--photo-wall-width", next + "vw");
+                if (rightEl) rightEl.style.setProperty("--photo-wall-width", next + "vw");
+            });
+            
+            photoWallWidthInput.addEventListener("change", (e) => {
+                 const next = clampInt(e.target.value, 10, 50, 23);
+                 e.target.value = String(next);
+                 state.photoWallWidth = next;
+                 saveSettings();
             });
         }
 
@@ -1539,6 +1770,7 @@
             
             if (parsed.length > 0) {
                 state.participants = parsed;
+                applyNoRepeatFilter();
                 console.log(`已加载默认名单：${state.participants.length} 人`);
                 updateStatus(); // 名单加载后更新状态
             }

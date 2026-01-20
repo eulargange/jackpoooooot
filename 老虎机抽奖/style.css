@@ -9,6 +9,7 @@
     --cabinet-red: #8b0f0f;
     --cabinet-red-dark: #5c0707;
     --gold-dark: #c18a13;
+    --photo-wall-slide-duration: 0.5s;
 }
 
 body {
@@ -40,13 +41,14 @@ body {
     top: 0;
     left: 0;
     height: 100vh;
-    width: clamp(260px, 23vw, 420px);
+    width: var(--photo-wall-width, clamp(260px, 23vw, 420px));
+    min-width: 160px;
     padding: 14px 12px;
     box-sizing: border-box;
     z-index: 5;
     pointer-events: none;
     opacity: 0.95;
-    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0s;
+    transition: transform var(--photo-wall-slide-duration) cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0s;
     transform: translateX(0);
     display: none; /* 默认隐藏，由 JS 开启 */
     visibility: visible;
@@ -60,13 +62,13 @@ body {
 .photo-wall.hidden-left {
     transform: translateX(-100%);
     visibility: hidden;
-    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.5s;
+    transition: transform var(--photo-wall-slide-duration) cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s var(--photo-wall-slide-duration);
 }
 
 .photo-wall.hidden-right {
     transform: translateX(100%);
     visibility: hidden;
-    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.5s;
+    transition: transform var(--photo-wall-slide-duration) cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s var(--photo-wall-slide-duration);
 }
 
 .photo-wall-viewport {

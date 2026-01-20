@@ -1,8 +1,8 @@
 [
-  { "id": 1, "name": "第1轮游戏", "count": 300 },
-  { "id": 2, "name": "第2轮游戏", "count": 3 },
-  { "id": 3, "name": "第3轮游戏", "count": 3 },
-  { "id": 4, "name": "幸运儿", "count": 1 },
+  { "id": 1, "name": "三等奖第2轮", "count": 5 },
+  { "id": 2, "name": "三等奖第1轮", "count": 5 },
+  { "id": 3, "name": "二等奖", "count": 5 },
+  { "id": 4, "name": "一等奖", "count": 1 },
   { "id": 5, "name": "test", "count": 2749 },
   { "id": 6, "name": "test", "count": 2749 },
   { "id": 7, "name": "test", "count": 2749 }
