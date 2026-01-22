@@ -59,6 +59,7 @@
     const STORAGE_KEY_PRIZES = "lottery_prizes_v1";
     const STORAGE_KEY_WINNERS = "lottery_winners_v1";
     const STORAGE_KEY_SETTINGS = "lottery_settings_v1";
+    const STORAGE_KEY_HISTORY = "lottery_history_v1";
     // const STORAGE_KEY_PARTICIPANTS = "lottery_participants_v1"; // 可选：如果需要持久化名单
 
     let prizes = []; // 替代原 data.js 中的全局变量
@@ -145,6 +146,7 @@
     const machinesContainer = document.getElementById("machines-container");
     const actionBtn = document.getElementById("action-btn");
     const winnersList = document.getElementById("winners-list");
+    const historyList = document.getElementById("history-list");
 
     const modal = document.getElementById("modal");
     const closeModalBtn = document.querySelector(".close-btn");
@@ -162,7 +164,8 @@
     const state = {
         currentPrizeIndex: 0,
         participants: [],
-        winners: [], // 新增：中奖名单记录
+        winners: [],
+        history: [],
         isSpinning: false,
         machineCount: 3,
         spinDuration: 5,
@@ -257,6 +260,165 @@
         } catch (e) {
             console.error("读取中奖名单失败", e);
         }
+    }
+
+    function saveHistory() {
+        try {
+            localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(state.history));
+        } catch (e) {
+            console.error("保存历史记录失败", e);
+        }
+    }
+
+    function loadHistory() {
+        try {
+            const saved = localStorage.getItem(STORAGE_KEY_HISTORY);
+            if (saved) {
+                state.history = JSON.parse(saved);
+            }
+        } catch (e) {
+            console.error("读取历史记录失败", e);
+        }
+        renderHistoryUI();
+    }
+
+    function formatHistoryTime(timestamp) {
+        const date = new Date(timestamp);
+        if (!Number.isFinite(date.getTime())) return "-";
+        return date.toLocaleString("zh-CN", { hour12: false });
+    }
+
+    function formatHistoryWinners(winners) {
+        if (!Array.isArray(winners) || winners.length === 0) return "无中奖信息";
+        return winners.map((w) => `${w.name}（${w.id}）`).join("，");
+    }
+
+    function renderHistoryUI() {
+        if (!historyList) return;
+        historyList.innerHTML = "";
+        const entries = Array.isArray(state.history) ? [...state.history] : [];
+        if (entries.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "history-empty";
+            empty.textContent = "暂无历史记录";
+            historyList.appendChild(empty);
+            return;
+        }
+        entries.sort((a, b) => (b?.timestamp || 0) - (a?.timestamp || 0));
+        entries.forEach((entry) => {
+            const item = document.createElement("div");
+            item.className = "history-item";
+
+            const header = document.createElement("div");
+            header.className = "history-header";
+
+            const meta = document.createElement("div");
+            meta.className = "history-meta";
+
+            const timeEl = document.createElement("div");
+            timeEl.className = "history-time";
+            timeEl.textContent = formatHistoryTime(entry?.timestamp);
+
+            const titleEl = document.createElement("div");
+            titleEl.className = "history-title";
+            const count = Number.isFinite(entry?.winnerCount) ? entry.winnerCount : (entry?.winners?.length || 0);
+            const actionLabel = entry?.type === "undo" ? "撤销" : "抽奖";
+            const prizeLabel = entry?.prizeName || "未知奖项";
+            titleEl.textContent = `${actionLabel} · ${prizeLabel} · ${count}人`;
+
+            meta.appendChild(timeEl);
+            meta.appendChild(titleEl);
+
+            const actions = document.createElement("div");
+            actions.className = "history-actions";
+            if (entry?.type === "draw") {
+                const btn = document.createElement("button");
+                btn.className = "history-undo-btn";
+                btn.textContent = "撤销中奖";
+                btn.dataset.id = entry.id;
+                btn.disabled = !!entry.undone;
+                actions.appendChild(btn);
+                if (entry.undone) {
+                    const status = document.createElement("div");
+                    status.className = "history-status";
+                    status.textContent = "已撤销";
+                    actions.appendChild(status);
+                }
+            } else {
+                const status = document.createElement("div");
+                status.className = "history-status";
+                status.textContent = "撤销完成";
+                actions.appendChild(status);
+            }
+
+            header.appendChild(meta);
+            header.appendChild(actions);
+
+            const winnersEl = document.createElement("div");
+            winnersEl.className = "history-winners";
+            winnersEl.textContent = formatHistoryWinners(entry?.winners);
+
+            item.appendChild(header);
+            item.appendChild(winnersEl);
+            historyList.appendChild(item);
+        });
+    }
+
+    function makeHistoryId(prefix) {
+        return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    function undoDraw(entryId) {
+        if (state.isSpinning) return;
+        const entry = (state.history || []).find((h) => h?.id === entryId);
+        if (!entry || entry.type !== "draw" || entry.undone) return;
+
+        const removedRecords = state.winners.filter((w) => w.drawId === entryId);
+        const removedWinners = removedRecords.map((r) => r.winner);
+        state.winners = state.winners.filter((w) => w.drawId !== entryId);
+        entry.undone = true;
+
+        let prize = null;
+        if (entry.prizeId !== undefined && entry.prizeId !== null) {
+            prize = prizes.find((p) => String(p.id) === String(entry.prizeId));
+        }
+        if (!prize && entry.prizeName) {
+            prize = prizes.find((p) => p.name === entry.prizeName);
+        }
+        if (prize) {
+            prize.count += removedWinners.length;
+        }
+
+        if (!entry.allowRepeatWinner) {
+            const participantsSet = new Set(state.participants.map((p) => String(p.id)));
+            const currentWinnersSet = new Set(state.winners.map((w) => String(w?.winner?.id ?? "")));
+            removedWinners.forEach((w) => {
+                const id = String(w?.id ?? "").trim();
+                const name = String(w?.name ?? "").trim();
+                if (!id || !name) return;
+                if (participantsSet.has(id) || currentWinnersSet.has(id)) return;
+                state.participants.push({ id, name });
+                participantsSet.add(id);
+            });
+        }
+
+        state.history.push({
+            id: makeHistoryId("undo"),
+            type: "undo",
+            timestamp: Date.now(),
+            prizeId: entry.prizeId,
+            prizeName: entry.prizeName,
+            winners: removedWinners,
+            winnerCount: removedWinners.length,
+            refId: entry.id
+        });
+
+        saveState();
+        saveWinners();
+        saveHistory();
+        renderWinnersUI();
+        renderHistoryUI();
+        updateStatus();
     }
     
     function renderWinnersUI() {
@@ -1443,17 +1605,36 @@
         }
         prize.count -= winners.length;
 
+        const drawId = makeHistoryId("draw");
+        state.history.push({
+            id: drawId,
+            type: "draw",
+            timestamp: Date.now(),
+            prizeId: prize.id,
+            prizeName: prize.name,
+            winners: winners.map((w) => ({
+                id: String(w.id ?? "").trim(),
+                name: String(w.name ?? "").trim()
+            })),
+            winnerCount: winners.length,
+            allowRepeatWinner: !!state.allowRepeatWinner,
+            undone: false
+        });
+
         // 更新状态并保存
         winners.forEach((w) => {
             state.winners.push({ 
                 winner: w, 
                 prizeName: prize.name,
-                prizeId: prize.id // 新增：保存 ID 以便更精确地恢复
+                prizeId: prize.id,
+                drawId
             }); 
             addWinnerToUI(w, prize.name, true);
         });
         saveState();   // 保存 prizes
         saveWinners(); // 保存 winners
+        saveHistory();
+        renderHistoryUI();
 
         showWinnersModal(winners, prize.name);
         
@@ -1547,6 +1728,9 @@
                     state.winners = [];
                     localStorage.removeItem(STORAGE_KEY_WINNERS);
                     winnersList.innerHTML = "";
+                    state.history = [];
+                    localStorage.removeItem(STORAGE_KEY_HISTORY);
+                    renderHistoryUI();
                     try {
                         await loadPrizeConfig();
                         initPrizeSelector();
@@ -1556,6 +1740,16 @@
                     updateStatus();
                     alert("已清空中奖名单");
                 }
+            });
+        }
+
+        if (historyList) {
+            historyList.addEventListener("click", (e) => {
+                const btn = e.target.closest(".history-undo-btn");
+                if (!btn) return;
+                const entryId = btn.dataset.id;
+                if (!entryId) return;
+                undoDraw(entryId);
             });
         }
 
@@ -1701,6 +1895,7 @@
                 timestamp: Date.now(),
                 prizes: prizes,
                 winners: state.winners,
+                history: state.history,
                 participants: state.participants,
                 settings: {
                     machineCount: state.machineCount,
@@ -1740,6 +1935,7 @@
                         // 恢复数据
                         prizes = data.prizes.map(normalizePrizeItem).filter((p) => p.name);
                         state.winners = data.winners;
+                        state.history = Array.isArray(data.history) ? data.history : [];
                         if (Array.isArray(data.participants)) {
                             state.participants = data.participants;
                         }
@@ -1769,9 +1965,11 @@
                         // 保存到本地
                         saveState();
                         saveWinners();
+                        saveHistory();
 
                         // 刷新 UI
                         renderWinnersUI();
+                        renderHistoryUI();
                         initPrizeSelector();
                         applyPrizeDrawCount(getCurrentPrize());
                         renderMachines(state.machineCount);
@@ -1826,7 +2024,7 @@
     function setupScrollController() {
         if (!scrollContainer) return;
         
-        let currentPage = 0; // 0: 抽奖页, 1: 中奖名单页
+        let currentPage = 0;
         let isScrolling = false;
         let lastTime = 0;
         const scrollDelay = 600; // 页面切换冷却时间
@@ -1837,6 +2035,7 @@
         // Parallax Elements
         const drawEl = document.querySelector("#page-draw .container");
         const winnersEl = document.querySelector("#page-winners .container");
+        const historyEl = document.querySelector("#page-history .container");
 
         function updateParallax() {
             // 简单的视差效果：非当前页的内容稍微偏移
@@ -1845,31 +2044,43 @@
 
             if (currentPage === 0) {
                 if(drawEl) drawEl.style.transform = 'translateY(0)';
-                if(winnersEl) winnersEl.style.transform = 'translateY(30vh)'; // 下一页内容下沉
-                
-                // 显示照片墙
+                if(winnersEl) winnersEl.style.transform = 'translateY(30vh)';
+                if(historyEl) historyEl.style.transform = 'translateY(60vh)';
+
                 if(leftWall) leftWall.classList.remove("hidden-left");
                 if(rightWall) rightWall.classList.remove("hidden-right");
-                
-                // 恢复动画 - 延迟执行，避免与侧边栏滑入动画冲突导致卡顿
+
                 const resumeDelay = Math.max(lastScrollTransitionMs, 600);
                 setTimeout(() => {
                     if (currentPage === 0) {
                         togglePhotoWallAnimations(true);
                     }
                 }, resumeDelay);
-            } else {
-                if(drawEl) drawEl.style.transform = 'translateY(-30vh)'; // 上一页内容上浮
+            } else if (currentPage === 1) {
+                if(drawEl) drawEl.style.transform = 'translateY(-30vh)';
                 if(winnersEl) winnersEl.style.transform = 'translateY(0)';
-                
-                // 隐藏照片墙
+                if(historyEl) historyEl.style.transform = 'translateY(30vh)';
+
                 if(leftWall) leftWall.classList.add("hidden-left");
                 if(rightWall) rightWall.classList.add("hidden-right");
-                
-                // 延迟暂停动画，等待过渡完成
+
                 const pauseDelay = Math.max(lastScrollTransitionMs, 600);
                 setTimeout(() => {
                     if (currentPage === 1) {
+                        togglePhotoWallAnimations(false);
+                    }
+                }, pauseDelay);
+            } else {
+                if(drawEl) drawEl.style.transform = 'translateY(-60vh)';
+                if(winnersEl) winnersEl.style.transform = 'translateY(-30vh)';
+                if(historyEl) historyEl.style.transform = 'translateY(0)';
+
+                if(leftWall) leftWall.classList.add("hidden-left");
+                if(rightWall) rightWall.classList.add("hidden-right");
+
+                const pauseDelay = Math.max(lastScrollTransitionMs, 600);
+                setTimeout(() => {
+                    if (currentPage === 2) {
                         togglePhotoWallAnimations(false);
                     }
                 }, pauseDelay);
@@ -1878,14 +2089,14 @@
 
         function scrollToPage(index) {
             if (index < 0) index = 0;
-            if (index > 1) index = 1;
+            if (index > 2) index = 2;
             
             const prev = currentPage;
             currentPage = index;
 
             // 根据场景动态设置滚动过渡时长
             // 当从中奖名单页返回抽奖页，且启用照片墙时，延长过渡时间
-            const needLongTransition = (prev === 1 && index === 0 && !!state.photoWallEnabled);
+            const needLongTransition = (index === 0 && prev !== 0 && !!state.photoWallEnabled);
             lastScrollTransitionMs = needLongTransition ? TRANS_PHOTO_MS : TRANS_DEFAULT_MS;
             scrollContainer.style.transition = `transform ${lastScrollTransitionMs}ms ease-in-out`;
             document.documentElement.style.setProperty("--photo-wall-slide-duration", `${Math.max(500, lastScrollTransitionMs)}ms`);
@@ -1908,31 +2119,40 @@
             if (now - lastTime < scrollDelay) return;
 
             if (currentPage === 1) {
-                // 检查是否在中奖名单内部滚动
                 const list = document.getElementById('winners-list');
                 if (list) {
-                    // 向上滚动
                     if (e.deltaY < 0) {
-                        if (list.scrollTop > 0) return; // 列表还没到顶，允许列表滚动，不切页
-                        // 列表到顶了，切换到上一页
+                        if (list.scrollTop > 0) return;
                         scrollToPage(0);
                         lastTime = now;
-                    } 
-                    // 向下滚动
-                    else if (e.deltaY > 0) {
-                        // 如果列表还没到底，允许列表滚动
-                        // 如果到底了，也没有下一页了，不做操作
+                    } else if (e.deltaY > 0) {
+                        const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+                        if (!atBottom) return;
+                        scrollToPage(2);
+                        lastTime = now;
+                    }
+                } else if (e.deltaY < 0) {
+                    scrollToPage(0);
+                    lastTime = now;
+                } else if (e.deltaY > 0) {
+                    scrollToPage(2);
+                    lastTime = now;
+                }
+            } else if (currentPage === 2) {
+                const history = document.getElementById('history-list');
+                if (history) {
+                    if (e.deltaY < 0) {
+                        if (history.scrollTop > 0) return;
+                        scrollToPage(1);
+                        lastTime = now;
+                    } else if (e.deltaY > 0) {
                         return;
                     }
-                } else {
-                    // 没有列表元素，直接切页逻辑
-                    if (e.deltaY < 0) {
-                         scrollToPage(0);
-                         lastTime = now;
-                    }
+                } else if (e.deltaY < 0) {
+                    scrollToPage(1);
+                    lastTime = now;
                 }
             } else {
-                // Page 0
                 if (e.deltaY > 0) {
                     scrollToPage(1);
                     lastTime = now;
@@ -1949,9 +2169,15 @@
                 if (currentPage === 0) {
                     scrollToPage(1);
                     lastTime = now;
+                } else if (currentPage === 1) {
+                    scrollToPage(2);
+                    lastTime = now;
                 }
             } else if (e.key === 'ArrowUp') {
-                if (currentPage === 1) {
+                if (currentPage === 2) {
+                    scrollToPage(1);
+                    lastTime = now;
+                } else if (currentPage === 1) {
                     scrollToPage(0);
                     lastTime = now;
                 }
@@ -1970,12 +2196,21 @@
             
             if (Math.abs(diff) < 50) return; // 滑动距离太短忽略
 
-            if (diff < 0) { // 上滑 -> 下一页
-                if (currentPage === 0) scrollToPage(1);
-            } else { // 下滑 -> 上一页
-                // 这里也应该检查 winners-list 的 scrollTop，但触摸判断比较复杂
-                // 简单起见，如果在 Page 1 且 winners-list 到顶，则切页
-                if (currentPage === 1) {
+            if (diff < 0) {
+                if (currentPage === 0) {
+                    scrollToPage(1);
+                } else if (currentPage === 1) {
+                    const list = document.getElementById('winners-list');
+                    const atBottom = list ? (list.scrollTop + list.clientHeight >= list.scrollHeight - 1) : true;
+                    if (!atBottom) return;
+                    scrollToPage(2);
+                }
+            } else {
+                if (currentPage === 2) {
+                    const history = document.getElementById('history-list');
+                    if (history && history.scrollTop > 0) return;
+                    scrollToPage(1);
+                } else if (currentPage === 1) {
                     const list = document.getElementById('winners-list');
                     if (list && list.scrollTop > 0) return; 
                     scrollToPage(0);
@@ -2036,6 +2271,7 @@
         initPrizeSelector();
         renderMachines(state.machineCount);
         loadWinners(); 
+        loadHistory();
         setupSidebar();
         setupEvents();
         setupScrollController();

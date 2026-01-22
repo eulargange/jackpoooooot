@@ -252,13 +252,9 @@ html, body {
     }
 }
 
-/* Page 2: 中奖名单页 */
-#page-winners {
-    /* 中奖名单页可以有自己的布局 */
-}
-
-.winners-section {
-    height: 80vh; /* 限制高度以便内部滚动 */
+.winners-section,
+.history-section {
+    height: 80vh;
     display: flex;
     flex-direction: column;
     background: rgba(0, 0, 0, 0.3);
@@ -267,9 +263,10 @@ html, body {
     margin-top: 5vh;
 }
 
-#winners-list {
+#winners-list,
+#history-list {
     flex: 1;
-    overflow-y: auto; /* 内部滚动 */
+    overflow-y: auto;
     padding-right: 10px;
 }
 
@@ -281,6 +278,90 @@ html, body {
     .machine-container {
         transform: scale(0.8);
     }
+}
+
+@media (max-width: 1100px) {
+    .winners-section,
+    .history-section {
+        height: 78vh;
+    }
+}
+
+.history-item {
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 14px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+    background: rgba(0,0,0,0.22);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.history-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.history-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    text-align: left;
+}
+
+.history-time {
+    font-size: 0.85rem;
+    opacity: 0.75;
+}
+
+.history-title {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--secondary-color);
+}
+
+.history-winners {
+    font-size: 0.95rem;
+    line-height: 1.5;
+    opacity: 0.92;
+    text-align: left;
+}
+
+.history-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.history-undo-btn {
+    border: none;
+    padding: 6px 12px;
+    border-radius: 10px;
+    cursor: pointer;
+    background: #ff8f00;
+    color: #3e2723;
+    font-weight: 700;
+}
+
+.history-undo-btn:disabled {
+    background: rgba(255,255,255,0.2);
+    color: rgba(255,255,255,0.6);
+    cursor: not-allowed;
+}
+
+.history-status {
+    font-size: 0.9rem;
+    opacity: 0.7;
+}
+
+.history-empty {
+    opacity: 0.7;
+    padding: 12px;
+    text-align: left;
 }
 
 

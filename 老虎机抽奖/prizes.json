@@ -1,64 +1,56 @@
 ﻿[
   {
     "id": 1,
-    "name": "三等奖第1轮",
-    "count": 0,
-    "drawCount": 5,
-    "_originalCount": 5
+    "name": "三等奖",
+    "count": 5,
+    "drawCount": 5
   },
   {
     "id": 2,
-    "name": "三等奖第2轮",
+    "name": "三等奖",
     "count": 5,
-    "drawCount": 5,
-    "_originalCount": 5
+    "drawCount": 5
   },
   {
     "id": 3,
-    "name": "二等奖",
+    "name": "二等奖-无弦吉他LiberLive2",
     "count": 0,
-    "drawCount": 5,
-    "_originalCount": 5
+    "drawCount": 1
   },
   {
     "id": 4,
-    "name": "一等奖",
-    "count": 1,
-    "drawCount": 1,
-    "_originalCount": 1
+    "name": "二等奖-运动相机大疆pocket3",
+    "count": 0,
+    "drawCount": 1
   },
   {
     "id": 5,
-    "name": "test",
-    "count": 2749,
-    "drawCount": 5,
-    "_originalCount": 2749
+    "name": "二等奖-扫地机器人石头P10S pro",
+    "count": 1,
+    "drawCount": 1
   },
   {
     "id": 6,
-    "name": "test",
-    "count": 2749,
-    "drawCount": 4,
-    "_originalCount": 2749
+    "name": "二等奖-台式全自动洗碗机栗上R1",
+    "count": 1,
+    "drawCount": 1
   },
   {
     "id": 7,
-    "name": "test",
-    "count": 2749,
-    "drawCount": 3,
-    "_originalCount": 2749
+    "name": "二等奖-投影仪坚果N1Air超亮版",
+    "count": 1,
+    "drawCount": 1
   },
   {
     "id": 8,
-    "name": "test",
-    "count": 2749,
-    "drawCount": 3,
-    "_originalCount": 2749
+    "name": "一等奖-华为Mate80",
+    "count": 1,
+    "drawCount": 1
   },
   {
     "id": 9,
-    "name": "111",
-    "count": 1,
-    "drawCount": 3
+    "name": "test",
+    "count": 1009,
+    "drawCount": 5
   }
 ]
