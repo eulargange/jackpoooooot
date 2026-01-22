@@ -1,10 +1,64 @@
-[
-  { "id": 1, "name": "三等奖第2轮", "count": 5 },
-  { "id": 2, "name": "三等奖第1轮", "count": 5 },
-  { "id": 3, "name": "二等奖", "count": 5 },
-  { "id": 4, "name": "一等奖", "count": 1 },
-  { "id": 5, "name": "test", "count": 2749 },
-  { "id": 6, "name": "test", "count": 2749 },
-  { "id": 7, "name": "test", "count": 2749 }
-
+﻿[
+  {
+    "id": 1,
+    "name": "三等奖第1轮",
+    "count": 0,
+    "drawCount": 5,
+    "_originalCount": 5
+  },
+  {
+    "id": 2,
+    "name": "三等奖第2轮",
+    "count": 5,
+    "drawCount": 5,
+    "_originalCount": 5
+  },
+  {
+    "id": 3,
+    "name": "二等奖",
+    "count": 0,
+    "drawCount": 5,
+    "_originalCount": 5
+  },
+  {
+    "id": 4,
+    "name": "一等奖",
+    "count": 1,
+    "drawCount": 1,
+    "_originalCount": 1
+  },
+  {
+    "id": 5,
+    "name": "test",
+    "count": 2749,
+    "drawCount": 5,
+    "_originalCount": 2749
+  },
+  {
+    "id": 6,
+    "name": "test",
+    "count": 2749,
+    "drawCount": 4,
+    "_originalCount": 2749
+  },
+  {
+    "id": 7,
+    "name": "test",
+    "count": 2749,
+    "drawCount": 3,
+    "_originalCount": 2749
+  },
+  {
+    "id": 8,
+    "name": "test",
+    "count": 2749,
+    "drawCount": 3,
+    "_originalCount": 2749
+  },
+  {
+    "id": 9,
+    "name": "111",
+    "count": 1,
+    "drawCount": 3
+  }
 ]

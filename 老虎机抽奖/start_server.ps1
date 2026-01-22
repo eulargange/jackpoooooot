@@ -98,6 +98,62 @@ function Read-RequestLine([System.IO.Stream]$Stream) {
   return $text.Substring(0, $idx)
 }
 
+function Read-Request([System.IO.Stream]$Stream) {
+  $buffer = New-Object byte[] 4096
+  $mem = New-Object System.IO.MemoryStream
+  $headerEnd = -1
+  while ($true) {
+    $read = $Stream.Read($buffer, 0, $buffer.Length)
+    if ($read -le 0) { break }
+    $mem.Write($buffer, 0, $read)
+    $text = [System.Text.Encoding]::ASCII.GetString($mem.ToArray())
+    $idx = $text.IndexOf($CRLF + $CRLF)
+    if ($idx -ge 0) {
+      $headerEnd = $idx + 4
+      break
+    }
+    if ($mem.Length -gt 65536) { break }
+  }
+  if ($headerEnd -lt 0) { return $null }
+  $raw = $mem.ToArray()
+  $headerText = [System.Text.Encoding]::ASCII.GetString($raw, 0, $headerEnd)
+  $lines = $headerText.Split($CRLF)
+  if ($lines.Length -lt 1) { return $null }
+  $requestLine = $lines[0]
+  $parts = $requestLine.Split(' ')
+  if ($parts.Length -lt 2) { return $null }
+  $method = $parts[0].ToUpperInvariant()
+  $target = $parts[1]
+  $headers = @{}
+  for ($i = 1; $i -lt $lines.Length; $i++) {
+    $line = $lines[$i]
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $sep = $line.IndexOf(':')
+    if ($sep -lt 1) { continue }
+    $name = $line.Substring(0, $sep).Trim().ToLowerInvariant()
+    $value = $line.Substring($sep + 1).Trim()
+    $headers[$name] = $value
+  }
+  $contentLength = 0
+  if ($headers.ContainsKey('content-length')) {
+    [int]::TryParse($headers['content-length'], [ref]$contentLength) | Out-Null
+  }
+  $bodyBytes = New-Object byte[] $contentLength
+  $remaining = $raw.Length - $headerEnd
+  $offset = 0
+  if ($contentLength -gt 0 -and $remaining -gt 0) {
+    $copy = [Math]::Min($remaining, $contentLength)
+    [Array]::Copy($raw, $headerEnd, $bodyBytes, 0, $copy)
+    $offset = $copy
+  }
+  while ($offset -lt $contentLength) {
+    $read = $Stream.Read($bodyBytes, $offset, $contentLength - $offset)
+    if ($read -le 0) { break }
+    $offset += $read
+  }
+  return @{ Method = $method; Target = $target; Headers = $headers; BodyBytes = $bodyBytes }
+}
+
 function Start-ListenerWithFallback([int]$PreferredPort) {
   $maxAttempts = 50
   for ($i = 0; $i -lt $maxAttempts; $i++) {
@@ -137,26 +193,40 @@ try {
     $client = $listener.AcceptTcpClient()
     try {
       $stream = $client.GetStream()
-      $requestLine = Read-RequestLine $stream
-      if (-not $requestLine) {
+      $req = Read-Request $stream
+      if (-not $req) {
         Write-Response $stream 400 'Bad Request' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Bad Request'))
         continue
       }
 
-      $parts = $requestLine.Split(' ')
-      if ($parts.Length -lt 2) {
-        Write-Response $stream 400 'Bad Request' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Bad Request'))
-        continue
-      }
-
-      $method = $parts[0].ToUpperInvariant()
-      $rawTarget = $parts[1]
-      if ($method -ne 'GET' -and $method -ne 'HEAD') {
+      $method = $req.Method
+      $rawTarget = $req.Target
+      if ($method -ne 'GET' -and $method -ne 'HEAD' -and $method -ne 'POST') {
         Write-Response $stream 405 'Method Not Allowed' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Method Not Allowed'))
         continue
       }
 
       $requestPath = Normalize-RequestPath $rawTarget
+      if ($requestPath -eq '/api/prizes') {
+        if ($method -ne 'POST') {
+          Write-Response $stream 405 'Method Not Allowed' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Method Not Allowed'))
+          continue
+        }
+        $bodyText = [System.Text.Encoding]::UTF8.GetString($req.BodyBytes)
+        try {
+          $parsed = $bodyText | ConvertFrom-Json
+          if (-not ($parsed -is [System.Array])) {
+            throw 'Invalid prizes payload'
+          }
+        } catch {
+          Write-Response $stream 400 'Bad Request' 'text/plain; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('Bad Request'))
+          continue
+        }
+        $targetPath = [System.IO.Path]::Combine($BaseDir, 'prizes.json')
+        [System.IO.File]::WriteAllText($targetPath, $bodyText, [System.Text.Encoding]::UTF8)
+        Write-Response $stream 200 'OK' 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes('{"ok":true}'))
+        continue
+      }
       if ($requestPath -eq '/api/photowall') {
         $dir = [System.IO.Path]::Combine($BaseDir, 'photowall')
         $exts = @('.jpg', '.jpeg', '.png', '.gif', '.webp')

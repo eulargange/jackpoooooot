@@ -77,6 +77,18 @@
             </div>
 
             <div class="config-group">
+                <h3>➕ 临时新增奖项</h3>
+                <label for="add-prize-name">奖项名称：</label>
+                <input type="text" id="add-prize-name" placeholder="例如：三等奖第3轮">
+                <label for="add-prize-count" style="margin-top: 10px;">奖项数量：</label>
+                <input type="number" id="add-prize-count" value="1" min="1" step="1">
+                <label for="add-prize-draw-count" style="margin-top: 10px;">默认单次抽取数量：</label>
+                <input type="number" id="add-prize-draw-count" value="3" min="1" max="5" step="1">
+                <button id="add-prize-btn" class="sidebar-btn" style="margin-top: 10px;">添加并写入配置</button>
+                <div class="sidebar-hint">新增后会写入 prizes.json（请通过 start_server.ps1 启动）</div>
+            </div>
+
+            <div class="config-group">
                 <h3>🎰 多老虎机</h3>
                 <label for="machine-count">同时抽取数量：</label>
                 <input type="number" id="machine-count" value="3" min="1" max="5" step="1">
@@ -97,14 +109,20 @@
                     <input type="checkbox" id="sound-lever-toggle">
                     启用拉杆音效
                 </label>
+                <label for="sound-lever-volume" style="margin-top: 5px;">拉杆音量：</label>
+                <input type="range" id="sound-lever-volume" min="0" max="1" step="0.05" value="1">
                 <label class="toggle-item" style="margin-top: 5px;">
                     <input type="checkbox" id="sound-spin-toggle">
                     启用转盘音效
                 </label>
+                <label for="sound-spin-volume" style="margin-top: 5px;">转盘音量：</label>
+                <input type="range" id="sound-spin-volume" min="0" max="1" step="0.05" value="0.6">
                 <label class="toggle-item" style="margin-top: 5px;">
                     <input type="checkbox" id="sound-win-toggle">
                     启用中奖音效
                 </label>
+                <label for="sound-win-volume" style="margin-top: 5px;">中奖音量：</label>
+                <input type="range" id="sound-win-volume" min="0" max="1" step="0.05" value="1">
             </div>
 
             <div class="config-group">
