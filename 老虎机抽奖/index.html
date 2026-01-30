@@ -12,7 +12,7 @@
 
 <body>
     <div id="settings-hotspot" class="settings-hotspot"></div>
-    <button id="sidebar-toggle" class="sidebar-toggle">⚙️ 设置</button>
+    <button id="sidebar-toggle" class="sidebar-toggle" type="button">⚙️ 设置</button>
 
     <div id="photo-wall" class="photo-wall" aria-hidden="true">
         <div class="photo-wall-viewport">
@@ -29,7 +29,7 @@
     <div id="sidebar" class="sidebar">
         <div class="sidebar-header">
             <h2>设置面板</h2>
-            <button id="sidebar-close" class="close-btn-small">&times;</button>
+            <button id="sidebar-close" class="close-btn-small" type="button">&times;</button>
         </div>
         <div class="sidebar-content">
             <div class="config-group">
@@ -38,10 +38,10 @@
                     <label for="excel-upload" class="custom-file-upload">
                         选择 Excel 文件
                     </label>
-                    <input type="file" id="excel-upload" accept=".xlsx, .xls" />
+                    <input type="file" id="excel-upload" accept=".xlsx, .xls">
                     <div id="file-name" class="file-name-display">未选择文件</div>
                 </div>
-                <div class="sidebar-hint" style="margin-top: 10px;">
+                <div class="sidebar-hint">
                     总人数：<span id="total-participants-count">0</span> | 已中奖：<span id="total-winners-count">0</span>
                 </div>
             </div>
@@ -49,13 +49,12 @@
             <div class="config-group">
                 <h3>💾 进度管理</h3>
                 <div class="button-group">
-                    <button id="export-btn" class="sidebar-btn">📤 导出进度</button>
-                    <label for="import-json" class="sidebar-btn custom-file-upload"
-                        style="text-align:center; margin-top:5px;">
+                    <button id="export-btn" class="sidebar-btn" type="button">📤 导出进度</button>
+                    <label for="import-json" class="sidebar-btn custom-file-upload text-center mt-5">
                         📥 导入进度
                     </label>
-                    <input type="file" id="import-json" accept=".json" style="display:none;" />
-                    <button id="clear-winners-btn" class="sidebar-btn" style="background-color:#e74c3c;">🗑️
+                    <input type="file" id="import-json" accept=".json">
+                    <button id="clear-winners-btn" class="sidebar-btn sidebar-btn-danger" type="button">🗑️
                         清空中奖名单</button>
                 </div>
                 <div class="sidebar-hint">
@@ -67,12 +66,12 @@
                 <h3>🎁 奖项设置</h3>
                 <label for="prize-selector">选择奖项：</label>
                 <select id="prize-selector"></select>
-                <label class="toggle-item" style="margin-top: 10px;">
+                <label class="toggle-item mt-10">
                     <input type="checkbox" id="allow-repeat-winner">
                     允许重复中奖
                 </label>
                 <div class="sidebar-hint">
-                    剩余名额：<span id="sidebar-prize-left">0</span>
+                    剩余名额：<span id="sidebar-prize-left">0</span> | 有效参与：<span id="valid-participants-count">0</span>
                 </div>
             </div>
 
@@ -80,11 +79,11 @@
                 <h3>➕ 临时新增奖项</h3>
                 <label for="add-prize-name">奖项名称：</label>
                 <input type="text" id="add-prize-name" placeholder="例如：三等奖第3轮">
-                <label for="add-prize-count" style="margin-top: 10px;">奖项数量：</label>
+                <label for="add-prize-count" class="mt-10">奖项数量：</label>
                 <input type="number" id="add-prize-count" value="1" min="1" step="1">
-                <label for="add-prize-draw-count" style="margin-top: 10px;">默认单次抽取数量：</label>
+                <label for="add-prize-draw-count" class="mt-10">默认单次抽取数量：</label>
                 <input type="number" id="add-prize-draw-count" value="3" min="1" max="5" step="1">
-                <button id="add-prize-btn" class="sidebar-btn" style="margin-top: 10px;">添加并写入配置</button>
+                <button id="add-prize-btn" class="sidebar-btn mt-10" type="button">添加并写入配置</button>
                 <div class="sidebar-hint">新增后会写入 prizes.json（请通过 start_server.ps1 启动）</div>
             </div>
 
@@ -92,12 +91,14 @@
                 <h3>🎰 多老虎机</h3>
                 <label for="machine-count">同时抽取数量：</label>
                 <input type="number" id="machine-count" value="3" min="1" max="5" step="1">
-                <label for="spin-duration" style="margin-top: 10px;">动画时长(秒)：</label>
+                <label for="spin-duration" class="mt-10">动画时长(秒)：</label>
                 <input type="number" id="spin-duration" value="5" min="2" max="20" step="1">
-                <label class="toggle-item" style="margin-top: 10px;">
-                    <input type="checkbox" id="sound-toggle" checked>
-                    启用音效
-                </label>
+                <label for="draw-mode" class="mt-10">抽取节奏：</label>
+                <select id="draw-mode">
+                    <option value="row-sequence">逐行逐个数字抽取</option>
+                    <option value="multi-stagger">多行逐个抽取</option>
+                    <option value="all-sync">一并同时抽取</option>
+                </select>
                 <div class="sidebar-hint">
                     每次点击会同时抽取对应数量的中奖者
                 </div>
@@ -105,35 +106,59 @@
 
             <div class="config-group">
                 <h3>🔊 音效设置</h3>
+                <label class="toggle-item mt-5">
+                    <input type="checkbox" id="sound-toggle" checked>
+                    启用音效
+                </label>
                 <label class="toggle-item">
                     <input type="checkbox" id="sound-lever-toggle">
                     启用拉杆音效
                 </label>
-                <label for="sound-lever-volume" style="margin-top: 5px;">拉杆音量：</label>
+                <label for="sound-lever-volume" class="mt-5">拉杆音量：</label>
                 <input type="range" id="sound-lever-volume" min="0" max="1" step="0.05" value="1">
-                <label class="toggle-item" style="margin-top: 5px;">
+                <label class="toggle-item mt-5">
                     <input type="checkbox" id="sound-spin-toggle">
                     启用转盘音效
                 </label>
-                <label for="sound-spin-volume" style="margin-top: 5px;">转盘音量：</label>
+                <label for="sound-spin-volume" class="mt-5">转盘音量：</label>
                 <input type="range" id="sound-spin-volume" min="0" max="1" step="0.05" value="0.6">
-                <label class="toggle-item" style="margin-top: 5px;">
+                <label class="toggle-item mt-5">
+                    <input type="checkbox" id="sound-rebound-toggle">
+                    启用回弹音效
+                </label>
+                <label for="sound-rebound-volume" class="mt-5">回弹音量：</label>
+                <input type="range" id="sound-rebound-volume" min="0" max="1" step="0.05" value="0.8">
+                <label class="toggle-item mt-5">
                     <input type="checkbox" id="sound-win-toggle">
                     启用中奖音效
                 </label>
-                <label for="sound-win-volume" style="margin-top: 5px;">中奖音量：</label>
+                <label for="sound-win-volume" class="mt-5">中奖音量：</label>
                 <input type="range" id="sound-win-volume" min="0" max="1" step="0.05" value="1">
             </div>
 
+            <div class="config-group">
+                <h3>⌨️ 按键绑定</h3>
+                <label for="hotkey-input">绑定按键：</label>
+                <input type="text" id="hotkey-input" placeholder="例如：Space 或 Enter">
+                <div class="sidebar-hint">按键仅记录最后一次按下的键名</div>
+                <label class="toggle-item mt-10">
+                    <input type="checkbox" id="hotkey-enabled">
+                    启用按键触发
+                </label>
+                <label class="toggle-item mt-10">
+                    <input type="checkbox" id="continuous-press">
+                    连续点按
+                </label>
+            </div>
             <div class="config-group">
                 <h3>🖼️ 照片墙</h3>
                 <label class="toggle-item">
                     <input type="checkbox" id="photo-wall-toggle">
                     启用照片墙
                 </label>
-                <label for="photo-wall-cols" style="margin-top: 10px;">列数(1-9)：</label>
+                <label for="photo-wall-cols" class="mt-10">列数(1-9)：</label>
                 <input type="number" id="photo-wall-cols" value="3" min="1" max="9" step="1">
-                <label for="photo-wall-width" style="margin-top: 10px;">宽度占比(%)：</label>
+                <label for="photo-wall-width" class="mt-10">宽度占比(%)：</label>
                 <input type="number" id="photo-wall-width" value="23" min="10" max="50" step="1">
             </div>
         </div>
@@ -149,7 +174,7 @@
                 <div id="machines-container" class="machines-container" data-count="0"></div>
 
                 <div class="machine-body-bottom">
-                    <button id="action-btn" class="spin-button">抽取</button>
+                    <button id="action-btn" class="spin-button" type="button">抽取</button>
                 </div>
             </div>
         </section>

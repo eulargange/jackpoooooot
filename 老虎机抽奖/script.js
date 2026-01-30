@@ -14,7 +14,7 @@
         // 主滚动长度与时长的比例因子（越大越长）
         SPEED_FACTOR: 15,
         // 第一次回弹的越终点基础比例（单位：itemHeight）
-        OVERSHOOT_MIN: 0.35,
+        OVERSHOOT_MIN: 1.05,
         // 第一次回弹的越终点随机范围
         OVERSHOOT_RANGE: 0.25,
         // 第一次回弹最小时长
@@ -54,6 +54,8 @@
         // 回弹统一开始的最长等待上限（避免长时间停住）
         MAX_WAIT_MS: 280
     };
+    const FAST_STOP_SPEED_MULT = 6;
+    const ALL_REEL_INDEXES = Array.from({ length: REEL_COUNT }, (_, i) => i);
     
     // 状态持久化 Key
     const STORAGE_KEY_PRIZES = "lottery_prizes_v1";
@@ -69,11 +71,13 @@
         spin: new Audio('wav/抽奖转盘声.mp3'),
         win: new Audio('wav/中奖音效.mp3'),
         lever: new Audio('wav/拉杆声.mp3'),
+        rebound: new Audio('wav/回弹声.mp3'),
         init() {
             this.spin.loop = true;
             this.spin.volume = 0.6;
             this.win.volume = 1.0;
             this.lever.volume = 1.0;
+            this.rebound.volume = 0.8;
         },
         playSpin() {
             if (typeof state !== 'undefined' && !state.soundEnabled.spin) return;
@@ -108,6 +112,14 @@
             if (typeof state !== 'undefined' && !state.soundEnabled.lever) return;
             this.lever.currentTime = 0;
             this.lever.play().catch(e => console.warn('Audio play failed', e));
+        },
+        playRebound() {
+            if (typeof state !== 'undefined' && !state.soundEnabled.rebound) return;
+            const reboundInstance = this.rebound.cloneNode(true);
+            reboundInstance.volume = state?.soundVolume?.rebound ?? 0.8;
+            setTimeout(() => {
+                reboundInstance.play().catch(e => console.warn('Audio play failed', e));
+            }, -500);// 回弹音效补充
         }
     };
     audioController.init();
@@ -132,8 +144,15 @@
     const soundLeverVolumeInput = document.getElementById("sound-lever-volume");
     const soundSpinVolumeInput = document.getElementById("sound-spin-volume");
     const soundWinVolumeInput = document.getElementById("sound-win-volume");
+    const soundReboundToggle = document.getElementById("sound-rebound-toggle");
+    const soundReboundVolumeInput = document.getElementById("sound-rebound-volume");
+    const drawModeSelect = document.getElementById("draw-mode");
     const allowRepeatWinnerToggle = document.getElementById("allow-repeat-winner");
     const sidebarPrizeLeft = document.getElementById("sidebar-prize-left");
+    const validParticipantsCountEl = document.getElementById("valid-participants-count");
+    const hotkeyInput = document.getElementById("hotkey-input");
+    const hotkeyEnabledToggle = document.getElementById("hotkey-enabled");
+    const continuousPressToggle = document.getElementById("continuous-press");
     const exportBtn = document.getElementById("export-btn");
     const importInput = document.getElementById("import-json");
     const clearWinnersBtn = document.getElementById("clear-winners-btn");
@@ -169,15 +188,18 @@
         isSpinning: false,
         machineCount: 3,
         spinDuration: 5,
+        drawMode: "row-sequence",
         soundEnabled: {
             spin: false,
             win: false,
-            lever: false
+            lever: false,
+            rebound: false
         },
         soundVolume: {
             spin: 0.6,
             win: 1,
-            lever: 1
+            lever: 1,
+            rebound: 0.8
         },
         machines: [],
         photoWallEnabled: false,
@@ -191,7 +213,20 @@
             right: { anim: null, trackEl: null, gridEl: null },
         },
         photoWallResizeBound: false,
+        isContinuousSpinning: false,
+        hotkeyKey: "",
+        hotkeyEnabled: false,
+        hotkeyContinuousPress: false,
     };
+    let stepDrawState = null;
+    let stepDrawBusy = false;
+
+    function normalizeHotkeyKey(key) {
+        if (!key) return "";
+        if (key === " ") return "Space";
+        if (key.length === 1) return key.toUpperCase();
+        return key;
+    }
 
     function saveSettings() {
         try {
@@ -202,8 +237,12 @@
                     photoWallCols: state.photoWallCols,
                     photoWallWidth: state.photoWallWidth,
                     allowRepeatWinner: !!state.allowRepeatWinner,
+                    drawMode: state.drawMode,
                     soundEnabled: state.soundEnabled,
-                    soundVolume: state.soundVolume
+                    soundVolume: state.soundVolume,
+                    hotkeyKey: state.hotkeyKey,
+                    hotkeyEnabled: !!state.hotkeyEnabled,
+                    hotkeyContinuousPress: !!state.hotkeyContinuousPress
                 })
             );
         } catch {}
@@ -218,16 +257,24 @@
             if (Number.isFinite(parsed?.photoWallCols)) state.photoWallCols = clampInt(parsed.photoWallCols, 1, 9, 3);
             if (Number.isFinite(parsed?.photoWallWidth)) state.photoWallWidth = clampInt(parsed.photoWallWidth, 10, 50, 23);
             if (typeof parsed?.allowRepeatWinner === "boolean") state.allowRepeatWinner = parsed.allowRepeatWinner;
+            if (typeof parsed?.drawMode === "string" && ["row-sequence", "multi-stagger", "all-sync"].includes(parsed.drawMode)) {
+                state.drawMode = parsed.drawMode;
+            }
+            if (typeof parsed?.hotkeyKey === "string") state.hotkeyKey = parsed.hotkeyKey;
+            if (typeof parsed?.hotkeyEnabled === "boolean") state.hotkeyEnabled = parsed.hotkeyEnabled;
+            if (typeof parsed?.hotkeyContinuousPress === "boolean") state.hotkeyContinuousPress = parsed.hotkeyContinuousPress;
             
             if (parsed?.soundEnabled) {
                 if (typeof parsed.soundEnabled.spin === "boolean") state.soundEnabled.spin = parsed.soundEnabled.spin;
                 if (typeof parsed.soundEnabled.win === "boolean") state.soundEnabled.win = parsed.soundEnabled.win;
                 if (typeof parsed.soundEnabled.lever === "boolean") state.soundEnabled.lever = parsed.soundEnabled.lever;
+                if (typeof parsed.soundEnabled.rebound === "boolean") state.soundEnabled.rebound = parsed.soundEnabled.rebound;
             }
             if (parsed?.soundVolume) {
                 state.soundVolume.spin = normalizeVolume(parsed.soundVolume.spin, state.soundVolume.spin);
                 state.soundVolume.win = normalizeVolume(parsed.soundVolume.win, state.soundVolume.win);
                 state.soundVolume.lever = normalizeVolume(parsed.soundVolume.lever, state.soundVolume.lever);
+                state.soundVolume.rebound = normalizeVolume(parsed.soundVolume.rebound, state.soundVolume.rebound);
             }
         } catch {}
     }
@@ -236,6 +283,7 @@
         audioController.spin.volume = state.soundVolume.spin;
         audioController.win.volume = state.soundVolume.win;
         audioController.lever.volume = state.soundVolume.lever;
+        audioController.rebound.volume = state.soundVolume.rebound;
     }
 
     function saveWinners() {
@@ -462,7 +510,8 @@
         const drawCount = Number.isFinite(rawDrawCount)
             ? Math.max(0, Math.min(5, Math.trunc(rawDrawCount)))
             : 3;
-        return { id, name, count, drawCount };
+        const blacklist = Array.isArray(p?.blacklist) ? p.blacklist : [];
+        return { id, name, count, drawCount, blacklist };
     }
 
     function getNextPrizeId() {
@@ -878,6 +927,13 @@
         // currentPrizeName.textContent = prize?.name ?? "-"; // 已移除
         if (prizeCountInfo) prizeCountInfo.textContent = String(prize?.count ?? 0);
         sidebarPrizeLeft.textContent = String(prize?.count ?? 0);
+        
+        // 显示当前奖项有效参与人数
+        if (validParticipantsCountEl) {
+             const validCount = getValidParticipants(prize).length;
+             validParticipantsCountEl.textContent = String(validCount);
+        }
+
         if (poolCountInfo) poolCountInfo.textContent = String(state.participants.length);
         
         // 更新总人数和中奖人数显示
@@ -916,6 +972,20 @@
 
     function updateButtonStatus() {
         const prize = getCurrentPrize();
+        if (state.isSpinning) {
+            actionBtn.disabled = true;
+            actionBtn.textContent = "抽奖中...";
+            delete actionBtn.dataset.mode;
+            delete actionBtn.dataset.nextPrizeIndex;
+            return;
+        }
+        if (state.isContinuousSpinning) {
+            actionBtn.disabled = false;
+            actionBtn.textContent = "停止";
+            delete actionBtn.dataset.mode;
+            delete actionBtn.dataset.nextPrizeIndex;
+            return;
+        }
         if (state.participants.length === 0) {
             actionBtn.disabled = true;
             actionBtn.textContent = "请先导入名单";
@@ -939,7 +1009,7 @@
             return;
         }
         actionBtn.disabled = false;
-        actionBtn.textContent = `抽取 ${prize.name}`;
+        actionBtn.textContent = `开始抽取 ${prize.name}`;
         delete actionBtn.dataset.mode;
         delete actionBtn.dataset.nextPrizeIndex;
     }
@@ -1107,8 +1177,35 @@
         });
     }
 
+    function ensureIdleSpin() {
+        state.machines.forEach((m) => {
+            m.mainReels.forEach((reel) => {
+                const reelDiv = reel.querySelector(".reel") || reel;
+                reelDiv.classList.add("idle-mode");
+            });
+        });
+    }
+
+    function getValidParticipants(prize) {
+        if (!prize) return [];
+        let pool = [...state.participants];
+        
+        if (Array.isArray(prize.blacklist) && prize.blacklist.length > 0) {
+            const blacklistSet = new Set(prize.blacklist.map(Number));
+            pool = pool.filter(p => {
+                const g = p.group !== undefined ? p.group : 0;
+                const isBlocked = blacklistSet.has(g);
+                return !isBlocked;
+            });
+        }
+        return pool;
+    }
+
     function pickWinners(count) {
-        const shuffled = shuffleInPlace([...state.participants]);
+        // 增加黑名单过滤逻辑
+        const currentPrize = getCurrentPrize();
+        const pool = getValidParticipants(currentPrize);
+        const shuffled = shuffleInPlace(pool);
         return shuffled.slice(0, count);
     }
 
@@ -1126,12 +1223,29 @@
         return MAIN_ITEM_HEIGHT;
     }
 
-    async function spinMachine(machine, winner, machineIndex) {
-        const displayId = normalizeIdTo8(winner.id);
-        const targetChars = displayId.split("");
-        // 基础动画时长
-        const baseDuration = Math.max(2000, state.spinDuration * 1000 - 3000); 
+    function normalizeReelIndices(indices) {
+        if (!Array.isArray(indices)) return [];
+        const set = new Set();
+        indices.forEach((i) => {
+            if (!Number.isFinite(i)) return;
+            const idx = Math.trunc(i);
+            if (idx < 0 || idx >= REEL_COUNT) return;
+            set.add(idx);
+        });
+        return Array.from(set).sort((a, b) => a - b);
+    }
 
+    async function spinReels(machine, targetChars, drawMode, reelIndices, options = {}) {
+        if (!machine || !machine.mainReels) return Promise.resolve();
+        const indices = normalizeReelIndices(reelIndices);
+        if (!indices.length) return Promise.resolve();
+
+        const speedMultRaw = Number(options?.speedMult);
+        const speedMult = Number.isFinite(speedMultRaw) ? Math.max(0.25, speedMultRaw) : 1;
+        const baseDurationRaw = Math.max(2000, state.spinDuration * 1000 - 3000);
+        const baseDuration = Math.max(120, Math.floor(baseDurationRaw / speedMult));
+
+        const isAllSync = drawMode === "all-sync";
         const targetPositions = [];
         const overshootPositions = [];
         const durations = [];
@@ -1144,18 +1258,13 @@
 
         const itemHeight = machine.mainReels[0] ? getReelItemHeight(machine.mainReels[0]) : MAIN_ITEM_HEIGHT;
         const lastReelExtraTime = Math.floor(Math.random() * 500);
-
-        // 优化2：转盘归位的时间改为从第一个转盘开始到最后一个（跨机器连续）
-        const REEL_DELAY_MS = ANIM_CONFIG.REEL_DELAY_MS;
-        const MACHINE_DELAY_MS = (REEL_COUNT * REEL_DELAY_MS) + ANIM_CONFIG.MACHINE_DELAY_BUFFER_MS;
+        const REEL_DELAY_MS = isAllSync ? 0 : Math.max(0, Math.floor(ANIM_CONFIG.REEL_DELAY_MS / speedMult));
         
-        const machineExtraTime = machineIndex * MACHINE_DELAY_MS;
-
-        // 优化1：点击抽奖时卡顿 -> 将同步 DOM 生成改为异步
-        const reelPromises = machine.mainReels.map(async (reel, reelIndex) => {
-            // 让出主线程，防止 UI 卡顿
+        const reelPromises = indices.map(async (reelIndex) => {
             await new Promise(resolve => setTimeout(resolve, 0));
 
+            const reel = machine.mainReels[reelIndex];
+            if (!reel) return;
             const container = reel.querySelector(".reel-container");
             const currentItem = container.lastElementChild;
             const startChar = currentItem ? currentItem.textContent : randomChar();
@@ -1169,15 +1278,17 @@
             const currentCount = container.querySelectorAll(".reel-item").length;
             
             let reelExtraTime = reelIndex * REEL_DELAY_MS;
-            if (reelIndex === REEL_COUNT - 3) reelExtraTime += ANIM_CONFIG.REEL_EXTRA_END_3;
-            if (reelIndex === REEL_COUNT - 2) reelExtraTime += ANIM_CONFIG.REEL_EXTRA_END_2;
-            if (reelIndex === REEL_COUNT - 1) reelExtraTime += ANIM_CONFIG.REEL_EXTRA_END_1;
-            let totalDuration = baseDuration + machineExtraTime + reelExtraTime;
-            if (reelIndex === REEL_COUNT - 1) totalDuration += lastReelExtraTime + ANIM_CONFIG.LAST_REEL_EXTRA_MS;
-            
+            if (!isAllSync) {
+                if (reelIndex === REEL_COUNT - 3) reelExtraTime += ANIM_CONFIG.REEL_EXTRA_END_3;
+                if (reelIndex === REEL_COUNT - 2) reelExtraTime += ANIM_CONFIG.REEL_EXTRA_END_2;
+                if (reelIndex === REEL_COUNT - 1) reelExtraTime += ANIM_CONFIG.REEL_EXTRA_END_1;
+            }
+            let totalDuration = baseDuration + reelExtraTime;
+            if (reelIndex === REEL_COUNT - 1 && !isAllSync) totalDuration += lastReelExtraTime + ANIM_CONFIG.LAST_REEL_EXTRA_MS;
+            totalDuration = Math.max(60, Math.floor(totalDuration / speedMult));
             durations[reelIndex] = totalDuration;
 
-            const minSpinLength = Math.max(50, Math.floor(totalDuration / ANIM_CONFIG.SPEED_FACTOR));
+            const minSpinLength = Math.max(20, Math.floor(totalDuration / ANIM_CONFIG.SPEED_FACTOR));
             
             const LEN = CHAR_SET.length;
             const delta = (safeTargetIndex - safeStartIndex + LEN) % LEN;
@@ -1189,7 +1300,6 @@
 
             const fragment = document.createDocumentFragment();
 
-            // 1. 生成到达目标字符的序列
             for (let i = 1; i <= spinLength; i++) {
                 const div = document.createElement("div");
                 div.className = "reel-item";
@@ -1201,40 +1311,37 @@
                 fragment.appendChild(div);
             }
 
-            // 2. 新增：生成回弹（过冲）所需的额外字符
-            const reboundCount = 2; // 冲过 2 个位
-            for (let k = 1; k <= reboundCount + 2; k++) { // 多预留一点 buffer
+            const reboundCount = 2;
+            for (let k = 1; k <= reboundCount + 2; k++) {
                 const div = document.createElement("div");
                 div.className = "reel-item reel-extra";
-                const charIndex = (safeTargetIndex + k) % LEN; // 接在 target 后面
+                const charIndex = (safeTargetIndex + k) % LEN;
                 div.textContent = CHAR_SET[charIndex];
                 fragment.appendChild(div);
             }
 
-            // --- 关键修改：在准备好 DOM 之后，再停止空闲动画并开始 JS 动画 ---
             const reelDiv = reel.querySelector(".reel") || reel;
             reelDiv.classList.remove("idle-mode");
-            void reelDiv.offsetHeight; // 强制重绘
+            void reelDiv.offsetHeight;
 
             container.appendChild(fragment);
 
-            // 最终停止位置（对应 target 字符）
             const finalPos = -((currentCount + spinLength - 1) * itemHeight);
             targetPositions[reelIndex] = finalPos;
             
             let visualReboundDistance = ANIM_CONFIG.OVERSHOOT_MIN + Math.random() * ANIM_CONFIG.OVERSHOOT_RANGE;
             overshootPositions[reelIndex] = finalPos - (visualReboundDistance * itemHeight);
             
-            delays[reelIndex] = ANIM_CONFIG.DOM_START_DELAY_MS; 
+            delays[reelIndex] = Math.max(0, Math.floor(ANIM_CONFIG.DOM_START_DELAY_MS / speedMult));
             
             let reboundDuration = ANIM_CONFIG.REBOUND_MIN_MS + Math.floor(Math.random() * ANIM_CONFIG.REBOUND_RANGE_MS);
             if (reelIndex === REEL_COUNT - 2) reboundDuration = Math.floor(reboundDuration * ANIM_CONFIG.REBOUND_END_MULT_2);
             if (reelIndex === REEL_COUNT - 1) reboundDuration = Math.floor(reboundDuration * ANIM_CONFIG.REBOUND_END_MULT_1);
-            reboundDurations[reelIndex] = reboundDuration;
+            reboundDurations[reelIndex] = Math.max(1, Math.floor(reboundDuration / speedMult));
 
             let holdTime = ANIM_CONFIG.HOLD_BASE - (reelIndex * ANIM_CONFIG.HOLD_STEP) + Math.floor(Math.random() * ANIM_CONFIG.HOLD_JITTER);
             if (reelIndex >= REEL_COUNT - 2) holdTime -= ANIM_CONFIG.HOLD_END_REDUCTION;
-            holdTimes[reelIndex] = Math.max(ANIM_CONFIG.HOLD_MIN, Math.floor(holdTime * ANIM_CONFIG.HOLD_SCALE));
+            holdTimes[reelIndex] = Math.max(ANIM_CONFIG.HOLD_MIN, Math.floor((holdTime * ANIM_CONFIG.HOLD_SCALE) / speedMult));
 
             const settleDistance = (0.06 + Math.random() * 0.04) * itemHeight;
             settleOffsets[reelIndex] = settleDistance;
@@ -1242,34 +1349,33 @@
             if (reelIndex >= REEL_COUNT - 2) {
                 settleDuration = Math.floor(settleDuration * ANIM_CONFIG.SETTLE_END_MULT);
             }
-            settleDuration = Math.max(1, Math.floor(settleDuration * ANIM_CONFIG.FINAL_SETTLE_SPEED_MULT));
+            settleDuration = Math.max(1, Math.floor((settleDuration * ANIM_CONFIG.FINAL_SETTLE_SPEED_MULT) / speedMult));
             settleDurations[reelIndex] = settleDuration;
         });
 
         await Promise.all(reelPromises);
 
-        // 计算所有转盘停止滚动的最晚时间（过冲阶段结束）
-        // 以确保回弹动画统一开始
         let maxOvershootEndTime = 0;
-        durations.forEach((d, i) => {
-            const t = delays[i] + d;
+        indices.forEach((i) => {
+            const t = (delays[i] || 0) + (durations[i] || 0);
             if (t > maxOvershootEndTime) maxOvershootEndTime = t;
         });
 
-        // 统一的回弹开始时间
-        const maxWait = ANIM_CONFIG.MAX_WAIT_MS;
-        durations.forEach((d, i) => {
-            const overshootEnd = delays[i] + d;
+        const maxWait = Math.max(0, Math.floor(ANIM_CONFIG.MAX_WAIT_MS / speedMult));
+        indices.forEach((i) => {
+            const overshootEnd = (delays[i] || 0) + (durations[i] || 0);
             const minStart = overshootEnd + 20;
-            const targetStart = minStart + holdTimes[i];
+            const targetStart = minStart + (holdTimes[i] || 0);
             const latestStart = Math.max(minStart, maxOvershootEndTime - maxWait);
             bounceStarts[i] = Math.min(targetStart, latestStart);
         });
 
         let maxEndTime = 0;
 
-        machine.mainReels.forEach((reel, reelIndex) => {
-            reel.offsetHeight; // 触发重绘
+        indices.forEach((reelIndex) => {
+            const reel = machine.mainReels[reelIndex];
+            if (!reel) return;
+            reel.offsetHeight;
             
             window.setTimeout(() => {
                 reel.style.transition = `transform ${durations[reelIndex]}ms cubic-bezier(0.1, 0.85, 0.25, 1)`;
@@ -1279,6 +1385,7 @@
             window.setTimeout(() => {
                 reel.style.transition = `transform ${reboundDurations[reelIndex]}ms cubic-bezier(0.22, 0.9, 0.1, 1)`;
                 reel.style.transform = `translateY(${targetPositions[reelIndex] + settleOffsets[reelIndex]}px)`;
+                audioController.playRebound();
             }, bounceStarts[reelIndex]);
 
             const settleStart = bounceStarts[reelIndex] + reboundDurations[reelIndex];
@@ -1291,6 +1398,12 @@
         });
 
         return new Promise((resolve) => window.setTimeout(resolve, maxEndTime + 200));
+    }
+
+    async function spinMachine(machine, winner, machineIndex, drawMode, options = {}) {
+        const displayId = normalizeIdTo8(winner.id);
+        const targetChars = displayId.split("");
+        return spinReels(machine, targetChars, drawMode, ALL_REEL_INDEXES, options);
     }
 
     function cleanupMachine(machine, winner) {
@@ -1549,14 +1662,61 @@
         // document.body.classList.remove("grayscale-bg"); // 移除背景去色
     }
 
-    async function startDraw() {
+    function startContinuousSpin() {
+        if (state.isSpinning || state.isContinuousSpinning) return;
+        const prize = getCurrentPrize();
+        if (!prize || prize.count <= 0) return;
+
+        const validPool = getValidParticipants(prize);
+        if (validPool.length === 0) {
+            window.alert("当前奖项无符合条件的可参与人员（可能都被黑名单过滤了）");
+            return;
+        }
+
+        let count = state.machineCount;
+        count = Math.min(count, prize.count, validPool.length);
+        if (count <= 0) return;
+
+        if (count !== state.machines.length) {
+            state.machineCount = count;
+            machineCountInput.value = String(count);
+            renderMachines(count, true).then(() => {
+                resetMainReels();
+                ensureIdleSpin();
+            });
+        } else {
+            resetMainReels();
+            ensureIdleSpin();
+        }
+
+        state.isContinuousSpinning = true;
+        stepDrawState = null;
+        actionBtn.disabled = false;
+        actionBtn.textContent = "停止";
+        audioController.playLever();
+        audioController.playSpin();
+    }
+
+    async function stopContinuousAndDraw(options = {}) {
+        if (!state.isContinuousSpinning || state.isSpinning) return;
+        state.isContinuousSpinning = false;
+        stepDrawState = null;
+        await startDraw(options);
+    }
+
+    async function startDraw(options = {}) {
         if (state.isSpinning) return;
         const prize = getCurrentPrize();
         if (!prize || prize.count <= 0) return;
-        if (state.participants.length === 0) return;
+        
+        const validPool = getValidParticipants(prize);
+        if (validPool.length === 0) {
+             window.alert("当前奖项无符合条件的可参与人员（可能都被黑名单过滤了）");
+             return;
+        }
 
         let count = state.machineCount;
-        count = Math.min(count, prize.count, state.participants.length);
+        count = Math.min(count, prize.count, validPool.length);
         if (count <= 0) return;
 
         if (count !== state.machines.length) {
@@ -1565,15 +1725,15 @@
             await renderMachines(count, true);
         }
 
-        // 停止空闲动画
-        state.machines.forEach(m => {
-            m.mainReels.forEach(reel => {
-                const reelDiv = reel.querySelector(".reel") || reel;
-                reelDiv.classList.remove("idle-mode");
-                // 强制重绘以确保动画移除生效
-                void reelDiv.offsetHeight;
+        if (state.drawMode !== "row-sequence") {
+            state.machines.forEach(m => {
+                m.mainReels.forEach(reel => {
+                    const reelDiv = reel.querySelector(".reel") || reel;
+                    reelDiv.classList.remove("idle-mode");
+                    void reelDiv.offsetHeight;
+                });
             });
-        });
+        }
 
         state.isSpinning = true;
         actionBtn.disabled = true;
@@ -1592,13 +1752,23 @@
         
         // 使用 map 创建所有 promise，但 spinMachine 内部利用 machineIndex 实现相位差
         // 这里不需要额外的 await sleep，因为 spinMachine 内部已经根据 idx 计算了 delays
-        await Promise.all(winners.map((w, idx) => spinMachine(state.machines[idx], w, idx)));
+        const speedMult = Number.isFinite(options?.speedMult) ? options.speedMult : 1;
+        if (state.drawMode === "row-sequence") {
+            for (let i = 0; i < winners.length; i += 1) {
+                await spinMachine(state.machines[i], winners[i], i, state.drawMode, { speedMult });
+            }
+        } else {
+            await Promise.all(winners.map((w, idx) => spinMachine(state.machines[idx], w, idx, state.drawMode, { speedMult })));
+        }
 
         // 停止转盘音效，播放中奖音效
         audioController.stopSpin();
         audioController.playWin();
 
-        // 抽奖结束后的数据处理
+        finalizeDraw(prize, winners);
+    }
+
+    function finalizeDraw(prize, winners) {
         if (!state.allowRepeatWinner) {
             const winnerIds = new Set(winners.map((w) => w.id));
             state.participants = state.participants.filter((p) => !winnerIds.has(p.id));
@@ -1621,7 +1791,6 @@
             undone: false
         });
 
-        // 更新状态并保存
         winners.forEach((w) => {
             state.winners.push({ 
                 winner: w, 
@@ -1631,18 +1800,106 @@
             }); 
             addWinnerToUI(w, prize.name, true);
         });
-        saveState();   // 保存 prizes
-        saveWinners(); // 保存 winners
+        saveState();
+        saveWinners();
         saveHistory();
         renderHistoryUI();
 
         showWinnersModal(winners, prize.name);
         
-        // 清理 DOM 防止膨胀，同时保留最终中奖数字
         state.machines.forEach((m, idx) => cleanupMachine(m, winners[idx]));
 
         state.isSpinning = false;
+        state.isContinuousSpinning = false;
+        actionBtn.disabled = false;
+        actionBtn.textContent = `开始抽取 ${getCurrentPrize()?.name ?? ""}`;
         updateStatus();
+    }
+
+    async function ensureStepDrawState() {
+        if (stepDrawState) return stepDrawState;
+        const prize = getCurrentPrize();
+        if (!prize || prize.count <= 0) return null;
+
+        const validPool = getValidParticipants(prize);
+        if (validPool.length === 0) {
+            window.alert("当前奖项无符合条件的可参与人员（可能都被黑名单过滤了）");
+            return null;
+        }
+
+        let count = state.machineCount;
+        count = Math.min(count, prize.count, validPool.length);
+        if (count <= 0) return null;
+
+        if (count !== state.machines.length) {
+            state.machineCount = count;
+            machineCountInput.value = String(count);
+            await renderMachines(count, true);
+        }
+
+        const winners = pickWinners(count);
+        const targets = winners.map((w) => normalizeIdTo8(w.id).split(""));
+        stepDrawState = {
+            prize,
+            winners,
+            targets,
+            mode: state.drawMode,
+            rowIndex: 0,
+            colIndex: 0,
+            reelIndex: 0
+        };
+        return stepDrawState;
+    }
+
+    async function stopStepByMode(speedMult) {
+        const stepState = await ensureStepDrawState();
+        if (!stepState) return;
+        const winners = stepState.winners;
+        const targets = stepState.targets;
+
+        if (stepState.mode === "row-sequence") {
+            const rowIndex = stepState.rowIndex;
+            if (rowIndex >= winners.length) return;
+            const reelIndex = stepState.reelIndex;
+            await spinReels(state.machines[rowIndex], targets[rowIndex], stepState.mode, [reelIndex], { speedMult });
+            stepState.reelIndex += 1;
+            if (stepState.reelIndex >= REEL_COUNT) {
+                stepState.reelIndex = 0;
+                stepState.rowIndex += 1;
+            }
+            if (stepState.rowIndex >= winners.length) {
+                audioController.stopSpin();
+                audioController.playWin();
+                finalizeDraw(stepState.prize, winners);
+                stepDrawState = null;
+            }
+            return;
+        }
+
+        if (stepState.mode === "multi-stagger") {
+            const colIndex = stepState.colIndex;
+            if (colIndex >= REEL_COUNT) return;
+            await Promise.all(state.machines.map((m, idx) => spinReels(m, targets[idx], stepState.mode, [colIndex], { speedMult })));
+            stepState.colIndex += 1;
+            if (stepState.colIndex >= REEL_COUNT) {
+                audioController.stopSpin();
+                audioController.playWin();
+                finalizeDraw(stepState.prize, winners);
+                stepDrawState = null;
+            }
+            return;
+        }
+
+        const rowIndex = stepState.rowIndex;
+        if (rowIndex >= winners.length) return;
+        await spinReels(state.machines[rowIndex], targets[rowIndex], stepState.mode, ALL_REEL_INDEXES, { speedMult });
+        stepState.rowIndex += 1;
+        if (stepState.rowIndex >= winners.length) {
+            audioController.stopSpin();
+            audioController.playWin();
+            finalizeDraw(stepState.prize, winners);
+            stepDrawState = null;
+        }
     }
 
     function setupSidebar() {
@@ -1710,6 +1967,70 @@
             switchToPrizeIndex(Number(e.target.value));
         });
         
+        if (hotkeyInput) {
+            hotkeyInput.addEventListener("keydown", (e) => {
+                e.preventDefault();
+                if (["Escape", "Backspace", "Delete"].includes(e.key)) {
+                    state.hotkeyKey = "";
+                    hotkeyInput.value = "";
+                    saveSettings();
+                    return;
+                }
+                const key = normalizeHotkeyKey(e.key);
+                state.hotkeyKey = key;
+                hotkeyInput.value = key;
+                saveSettings();
+            });
+            hotkeyInput.value = state.hotkeyKey || "";
+        }
+        if (hotkeyEnabledToggle) {
+            hotkeyEnabledToggle.checked = !!state.hotkeyEnabled;
+            hotkeyEnabledToggle.addEventListener("change", (e) => {
+                state.hotkeyEnabled = !!e.target.checked;
+                saveSettings();
+            });
+        }
+        if (continuousPressToggle) {
+            continuousPressToggle.checked = !!state.hotkeyContinuousPress;
+            continuousPressToggle.addEventListener("change", (e) => {
+                state.hotkeyContinuousPress = !!e.target.checked;
+                saveSettings();
+            });
+        }
+        window.addEventListener("keydown", async (e) => {
+            if (!state.hotkeyEnabled) return;
+            if (!state.hotkeyKey) return;
+            if (e.repeat) return;
+            const target = e.target;
+            if (target && (target === hotkeyInput || target.closest?.("input, textarea, select") || target.isContentEditable)) return;
+            const key = normalizeHotkeyKey(e.key);
+            if (!key || key !== state.hotkeyKey) return;
+            e.preventDefault();
+            if (actionBtn?.dataset?.mode === "next-prize") {
+                actionBtn.click();
+                return;
+            }
+            if (state.hotkeyContinuousPress) {
+                if (!state.isContinuousSpinning) {
+                    startContinuousSpin();
+                    return;
+                }
+                if (stepDrawBusy) return;
+                stepDrawBusy = true;
+                try {
+                    await stopStepByMode(FAST_STOP_SPEED_MULT);
+                } finally {
+                    stepDrawBusy = false;
+                }
+                return;
+            }
+            if (state.isContinuousSpinning && !state.isSpinning) {
+                await stopContinuousAndDraw({ speedMult: FAST_STOP_SPEED_MULT });
+                return;
+            }
+            if (actionBtn && !actionBtn.disabled) actionBtn.click();
+        });
+
         if (allowRepeatWinnerToggle) {
             allowRepeatWinnerToggle.checked = !!state.allowRepeatWinner;
             allowRepeatWinnerToggle.addEventListener("change", (e) => {
@@ -1796,6 +2117,12 @@
             e.target.value = String(next);
             state.spinDuration = next;
         });
+        if (drawModeSelect) {
+            drawModeSelect.addEventListener("change", (e) => {
+                state.drawMode = String(e.target.value || "multi-stagger");
+                saveSettings();
+            });
+        }
 
         // 音效开关监听
         if (soundLeverToggle) {
@@ -1813,6 +2140,12 @@
         if (soundWinToggle) {
             soundWinToggle.addEventListener("change", (e) => {
                 state.soundEnabled.win = !!e.target.checked;
+                saveSettings();
+            });
+        }
+        if (soundReboundToggle) {
+            soundReboundToggle.addEventListener("change", (e) => {
+                state.soundEnabled.rebound = !!e.target.checked;
                 saveSettings();
             });
         }
@@ -1844,6 +2177,15 @@
                 saveSettings();
             });
         }
+        if (soundReboundVolumeInput) {
+            soundReboundVolumeInput.addEventListener("input", (e) => {
+                const next = normalizeVolume(e.target.value, state.soundVolume.rebound);
+                e.target.value = String(next);
+                state.soundVolume.rebound = next;
+                audioController.rebound.volume = next;
+                saveSettings();
+            });
+        }
 
         if (photoWallToggle) {
             photoWallToggle.addEventListener("change", (e) => {
@@ -1867,10 +2209,23 @@
                 const jsonData = XLSX.utils.sheet_to_json(worksheet);
 
                 const parsed = jsonData
-                    .map((row) => ({
-                        id: String(row["工号"] ?? row["ID"] ?? row["id"] ?? "").trim(),
-                        name: String(row["姓名"] ?? row["Name"] ?? row["name"] ?? "").trim(),
-                    }))
+                    .map((row) => {
+                        // 尝试解析“人员分组”，默认为0
+                        let groupVal = 0;
+                        const rawGroup = row["人员分组"] ?? row["Group"] ?? row["group"];
+                        if (rawGroup !== undefined && rawGroup !== null) {
+                            const n = Number(rawGroup);
+                            if (Number.isFinite(n)) {
+                                groupVal = n;
+                            }
+                        }
+                        
+                        return {
+                            id: String(row["工号"] ?? row["ID"] ?? row["id"] ?? "").trim(),
+                            name: String(row["姓名"] ?? row["Name"] ?? row["name"] ?? "").trim(),
+                            group: groupVal
+                        };
+                    })
                     .filter((p) => p.id && p.name);
 
                 const seen = new Set();
@@ -1904,6 +2259,9 @@
                     photoWallCols: state.photoWallCols,
                     photoWallWidth: state.photoWallWidth,
                     allowRepeatWinner: !!state.allowRepeatWinner,
+                    hotkeyKey: state.hotkeyKey,
+                    hotkeyEnabled: !!state.hotkeyEnabled,
+                    hotkeyContinuousPress: !!state.hotkeyContinuousPress
                 }
             };
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -1956,6 +2314,18 @@
                                 state.allowRepeatWinner = data.settings.allowRepeatWinner;
                                 if (allowRepeatWinnerToggle) allowRepeatWinnerToggle.checked = !!state.allowRepeatWinner;
                             }
+                            if (typeof data.settings.hotkeyKey === "string") {
+                                state.hotkeyKey = data.settings.hotkeyKey;
+                                if (hotkeyInput) hotkeyInput.value = state.hotkeyKey || "";
+                            }
+                            if (typeof data.settings.hotkeyEnabled === "boolean") {
+                                state.hotkeyEnabled = data.settings.hotkeyEnabled;
+                                if (hotkeyEnabledToggle) hotkeyEnabledToggle.checked = !!state.hotkeyEnabled;
+                            }
+                            if (typeof data.settings.hotkeyContinuousPress === "boolean") {
+                                state.hotkeyContinuousPress = data.settings.hotkeyContinuousPress;
+                                if (continuousPressToggle) continuousPressToggle.checked = !!state.hotkeyContinuousPress;
+                            }
                             saveSettings();
                             setupPhotoWalls();
                         }
@@ -1997,7 +2367,12 @@
                 switchToPrizeIndex(nextIndex);
                 return;
             }
-            startDraw();
+            if (state.isSpinning) return;
+            if (state.isContinuousSpinning) {
+                stopContinuousAndDraw();
+                return;
+            }
+            startContinuousSpin();
         });
         if (closeModalBtn) {
             closeModalBtn.addEventListener("click", () => {
@@ -2230,9 +2605,12 @@
         if (soundLeverToggle) soundLeverToggle.checked = !!state.soundEnabled.lever;
         if (soundSpinToggle) soundSpinToggle.checked = !!state.soundEnabled.spin;
         if (soundWinToggle) soundWinToggle.checked = !!state.soundEnabled.win;
+        if (soundReboundToggle) soundReboundToggle.checked = !!state.soundEnabled.rebound;
         if (soundLeverVolumeInput) soundLeverVolumeInput.value = String(state.soundVolume.lever);
         if (soundSpinVolumeInput) soundSpinVolumeInput.value = String(state.soundVolume.spin);
         if (soundWinVolumeInput) soundWinVolumeInput.value = String(state.soundVolume.win);
+        if (soundReboundVolumeInput) soundReboundVolumeInput.value = String(state.soundVolume.rebound);
+        if (drawModeSelect) drawModeSelect.value = state.drawMode || "row-sequence";
         applySoundVolumes();
 
         if (photoWallColsInput) {
