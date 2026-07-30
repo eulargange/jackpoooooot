@@ -198,6 +198,28 @@
         </section>
     </div>
 
+    <!-- 分页指示器 -->
+    <nav id="page-nav" class="page-nav" aria-label="页面导航">
+        <button type="button" class="page-nav-dot is-active" data-page="0" aria-label="抽奖" title="抽奖">
+            <span class="page-nav-icon">🎰</span>
+            <span class="page-nav-label">抽奖</span>
+        </button>
+        <button type="button" class="page-nav-dot" data-page="1" aria-label="中奖名单" title="中奖名单">
+            <span class="page-nav-icon">🏆</span>
+            <span class="page-nav-label">名单</span>
+        </button>
+        <button type="button" class="page-nav-dot" data-page="2" aria-label="历史记录" title="历史记录">
+            <span class="page-nav-icon">🧾</span>
+            <span class="page-nav-label">历史</span>
+        </button>
+    </nav>
+
+    <!-- 返回抽奖按钮 -->
+    <button id="back-to-draw" class="back-to-draw" type="button" hidden aria-label="返回抽奖">
+        <span aria-hidden="true">🎰</span>
+        <span>返回抽奖</span>
+    </button>
+
     <!-- <script src="data.js"></script> -->
     <script src="script.js"></script>
 </body>

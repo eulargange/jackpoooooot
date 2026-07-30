@@ -2465,7 +2465,7 @@
         function scrollToPage(index) {
             if (index < 0) index = 0;
             if (index > 2) index = 2;
-            
+
             const prev = currentPage;
             currentPage = index;
 
@@ -2477,8 +2477,9 @@
             document.documentElement.style.setProperty("--photo-wall-slide-duration", `${Math.max(500, lastScrollTransitionMs)}ms`);
 
             scrollContainer.style.transform = `translateY(-${index * 100}vh)`;
-            
+
             updateParallax();
+            if (typeof syncPageNavUI === 'function') syncPageNavUI();
         }
 
         // 初始化视差位置
@@ -2592,6 +2593,41 @@
                 }
             }
         }, { passive: true });
+
+        // 分页指示器 & 返回抽奖按钮
+        const pageNav = document.getElementById('page-nav');
+        const backToDraw = document.getElementById('back-to-draw');
+        const pageNavDots = pageNav ? Array.from(pageNav.querySelectorAll('.page-nav-dot')) : [];
+
+        function syncPageNavUI() {
+            pageNavDots.forEach((dot, idx) => {
+                dot.classList.toggle('is-active', idx === currentPage);
+                dot.setAttribute('aria-current', idx === currentPage ? 'page' : 'false');
+            });
+            if (backToDraw) {
+                if (currentPage === 0) {
+                    backToDraw.setAttribute('hidden', '');
+                } else {
+                    backToDraw.removeAttribute('hidden');
+                }
+            }
+        }
+
+        pageNavDots.forEach((dot) => {
+            dot.addEventListener('click', () => {
+                const idx = Number(dot.getAttribute('data-page'));
+                if (Number.isFinite(idx)) {
+                    scrollToPage(idx);
+                }
+            });
+        });
+
+        if (backToDraw) {
+            backToDraw.addEventListener('click', () => scrollToPage(0));
+        }
+
+        // 初始同步（scrollToPage 内部已经会调用，但这里兜底一次）
+        syncPageNavUI();
     }
 
     async function init() {
