@@ -2406,43 +2406,73 @@
 
             const reader = new FileReader();
             reader.onload = (evt) => {
-                const data = new Uint8Array(evt.target.result);
-                const workbook = XLSX.read(data, { type: "array" });
-                const sheetName = workbook.SheetNames[0];
-                const worksheet = workbook.Sheets[sheetName];
-                const jsonData = XLSX.utils.sheet_to_json(worksheet);
+                try {
+                    const data = new Uint8Array(evt.target.result);
+                    const workbook = XLSX.read(data, { type: "array" });
+                    const sheetName = workbook.SheetNames[0];
+                    if (!sheetName) throw new Error("文件没有可用工作表");
+                    const worksheet = workbook.Sheets[sheetName];
+                    const jsonData = XLSX.utils.sheet_to_json(worksheet);
 
-                const parsed = jsonData
-                    .map((row) => {
-                        // 尝试解析“人员分组”，默认为0
-                        let groupVal = 0;
-                        const rawGroup = row["人员分组"] ?? row["Group"] ?? row["group"];
-                        if (rawGroup !== undefined && rawGroup !== null) {
-                            const n = Number(rawGroup);
-                            if (Number.isFinite(n)) {
-                                groupVal = n;
+                    if (jsonData.length === 0) {
+                        window.alert(`"${file.name}" 似乎没有数据。\n\n请确认文件包含「姓名」和「工号」列。`);
+                        return;
+                    }
+
+                    const totalRows = jsonData.length;
+                    let invalidCount = 0;
+                    const parsed = jsonData
+                        .map((row) => {
+                            // 尝试解析"人员分组"，默认为0
+                            let groupVal = 0;
+                            const rawGroup = row["人员分组"] ?? row["Group"] ?? row["group"];
+                            if (rawGroup !== undefined && rawGroup !== null) {
+                                const n = Number(rawGroup);
+                                if (Number.isFinite(n)) {
+                                    groupVal = n;
+                                }
                             }
+
+                            const id = String(row["工号"] ?? row["ID"] ?? row["id"] ?? "").trim();
+                            const name = String(row["姓名"] ?? row["Name"] ?? row["name"] ?? "").trim();
+                            if (!id || !name) invalidCount++;
+                            return { id, name, group: groupVal };
+                        })
+                        .filter((p) => p.id && p.name);
+
+                    const seen = new Set();
+                    let dupCount = 0;
+                    const deduped = parsed.filter((p) => {
+                        if (seen.has(p.id)) {
+                            dupCount++;
+                            return false;
                         }
-                        
-                        return {
-                            id: String(row["工号"] ?? row["ID"] ?? row["id"] ?? "").trim(),
-                            name: String(row["姓名"] ?? row["Name"] ?? row["name"] ?? "").trim(),
-                            group: groupVal
-                        };
-                    })
-                    .filter((p) => p.id && p.name);
+                        seen.add(p.id);
+                        return true;
+                    });
+                    state.participants = deduped;
 
-                const seen = new Set();
-                state.participants = parsed.filter((p) => {
-                    if (seen.has(p.id)) return false;
-                    seen.add(p.id);
-                    return true;
-                });
+                    applyNoRepeatFilter();
+                    resetMainReels();
+                    updateStatus();
 
-                applyNoRepeatFilter();
-                window.alert(`成功导入 ${state.participants.length} 人！`);
-                resetMainReels();
-                updateStatus();
+                    // 关掉引导（如果有）
+                    const ov = document.getElementById("onboarding-overlay");
+                    if (ov && !ov.hasAttribute("hidden")) ov.setAttribute("hidden", "");
+
+                    const tips = [];
+                    if (invalidCount > 0) tips.push(`已忽略 ${invalidCount} 行无效数据（缺工号或姓名）`);
+                    if (dupCount > 0) tips.push(`已合并 ${dupCount} 个重复工号`);
+                    const tipText = tips.length ? `\n\n${tips.join("；")}` : "";
+                    window.alert(`成功导入 ${state.participants.length} 人！${tipText}`);
+                } catch (err) {
+                    console.error("Excel 解析失败", err);
+                    const msg = err instanceof Error ? err.message : "未知错误";
+                    window.alert(`"${file.name}" 解析失败：${msg}\n\n请确认是有效的 .xlsx 或 .xls 文件，且未加密。`);
+                }
+            };
+            reader.onerror = () => {
+                window.alert(`"${file.name}" 读取失败`);
             };
             reader.readAsArrayBuffer(file);
         });

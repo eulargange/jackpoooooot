@@ -924,7 +924,7 @@ select {
     transform: scale(1.1);
 }
 
-/* ====== 打印样式（仅打印中奖名单） ====== */
+/* 打印样式（仅打印中奖名单） */
 @media print {
     html, body {
         background: #fff !important;
@@ -1720,5 +1720,25 @@ select {
 .empty-state-desc {
     font-size: 13px;
     color: rgba(255, 255, 255, 0.4);
+}
+
+/* ====== 用户偏好：减少动画 ====== */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+    .draw-stats,
+    .page-nav-dot,
+    .back-to-draw,
+    .save-toast,
+    .onboarding-card {
+        transition: none !important;
+        animation: none !important;
+    }
 }
 
