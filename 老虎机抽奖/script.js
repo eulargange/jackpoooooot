@@ -232,7 +232,7 @@
         try {
             localStorage.setItem(
                 STORAGE_KEY_SETTINGS,
-                JSON.stringify({ 
+                JSON.stringify({
                     photoWallEnabled: !!state.photoWallEnabled,
                     photoWallCols: state.photoWallCols,
                     photoWallWidth: state.photoWallWidth,
@@ -245,7 +245,80 @@
                     hotkeyContinuousPress: !!state.hotkeyContinuousPress
                 })
             );
+            showSaveToast();
         } catch {}
+    }
+
+    // 设置保存提示 toast
+    let saveToastTimer = null;
+    function showSaveToast() {
+        const toast = document.getElementById('save-toast');
+        if (!toast) return;
+        toast.classList.add('is-visible');
+        if (saveToastTimer) clearTimeout(saveToastTimer);
+        saveToastTimer = setTimeout(() => {
+            toast.classList.remove('is-visible');
+        }, 1400);
+    }
+
+    // 顶部信息条更新
+    function updateDrawStats() {
+        const prize = getCurrentPrize();
+        const cur = document.getElementById('stat-current-prize');
+        const left = document.getElementById('stat-prize-left');
+        const pool = document.getElementById('stat-pool-count');
+        const total = document.getElementById('stat-total-count');
+        if (cur) cur.textContent = prize?.name || '—';
+        if (left) left.textContent = String(prize?.count ?? 0);
+        if (pool) pool.textContent = String(state.participants.length);
+        if (total) {
+            let t = state.participants.length;
+            if (!state.allowRepeatWinner) {
+                const uniqueIds = new Set([
+                    ...state.participants.map(p => p.id),
+                    ...state.winners.map(w => w.winner.id)
+                ]);
+                t = uniqueIds.size;
+            }
+            total.textContent = String(t);
+        }
+    }
+
+    // 首次使用引导
+    const ONBOARDING_KEY = 'lottery_onboarding_dismissed';
+    function setupOnboarding() {
+        const overlay = document.getElementById('onboarding-overlay');
+        const startBtn = document.getElementById('onboarding-start');
+        const dismissCb = document.getElementById('onboarding-dismiss');
+        if (!overlay) return;
+
+        const dismissed = localStorage.getItem(ONBOARDING_KEY) === '1';
+        const showOverlay = !dismissed && state.participants.length === 0;
+        if (showOverlay) {
+            overlay.removeAttribute('hidden');
+        }
+
+        function close(dismissChecked) {
+            overlay.setAttribute('hidden', '');
+            if (dismissChecked) {
+                localStorage.setItem(ONBOARDING_KEY, '1');
+            }
+        }
+
+        if (startBtn) {
+            startBtn.addEventListener('click', () => close(dismissCb?.checked));
+        }
+        // 点击遮罩关闭
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) close(dismissCb?.checked);
+        });
+        // Esc 关闭
+        document.addEventListener('keydown', function escHandler(e) {
+            if (!overlay.hasAttribute('hidden') && e.key === 'Escape') {
+                close(dismissCb?.checked);
+                document.removeEventListener('keydown', escHandler);
+            }
+        });
     }
 
     function loadSettings() {
@@ -347,8 +420,12 @@
         const entries = Array.isArray(state.history) ? [...state.history] : [];
         if (entries.length === 0) {
             const empty = document.createElement("div");
-            empty.className = "history-empty";
-            empty.textContent = "暂无历史记录";
+            empty.className = "empty-state";
+            empty.innerHTML = `
+                <div class="empty-state-icon">📋</div>
+                <div class="empty-state-title">还没有抽奖记录</div>
+                <div class="empty-state-desc">完成第一次抽奖后，记录会显示在这里</div>
+            `;
             historyList.appendChild(empty);
             return;
         }
@@ -471,6 +548,17 @@
     
     function renderWinnersUI() {
         winnersList.innerHTML = "";
+        if (!Array.isArray(state.winners) || state.winners.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "empty-state";
+            empty.innerHTML = `
+                <div class="empty-state-icon">🎯</div>
+                <div class="empty-state-title">还没有中奖名单</div>
+                <div class="empty-state-desc">导入名单后，按下空格开始第一次抽奖</div>
+            `;
+            winnersList.appendChild(empty);
+            return;
+        }
         state.winners.forEach(w => {
             // 注意 w 结构可能是 {winner: {...}, prizeName: "..."}
             // 我们需要确保存的时候存对了结构
@@ -889,6 +977,80 @@
             prizeSelector.appendChild(option);
         });
         prizeSelector.value = String(state.currentPrizeIndex);
+        renderPrizeList();
+    }
+
+    function renderPrizeList() {
+        const listEl = document.getElementById("prize-list");
+        const countEl = document.getElementById("prize-count");
+        if (!listEl) return;
+        listEl.innerHTML = "";
+        if (countEl) countEl.textContent = String(prizes.length);
+        if (prizes.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "prize-list-item";
+            empty.style.justifyContent = "center";
+            empty.style.color = "rgba(255,255,255,0.4)";
+            empty.textContent = "暂无奖项";
+            listEl.appendChild(empty);
+            return;
+        }
+        prizes.forEach((prize, index) => {
+            const item = document.createElement("div");
+            item.className = "prize-list-item";
+            if (index === state.currentPrizeIndex) item.classList.add("is-current");
+
+            const name = document.createElement("div");
+            name.className = "prize-list-item-name";
+            name.textContent = prize.name;
+
+            const count = document.createElement("div");
+            count.className = "prize-list-item-count";
+            count.textContent = `×${prize.count}`;
+
+            const actions = document.createElement("div");
+            actions.className = "prize-list-item-actions";
+
+            const useBtn = document.createElement("button");
+            useBtn.type = "button";
+            useBtn.className = "prize-list-item-btn";
+            useBtn.title = "切换为当前奖项";
+            useBtn.textContent = "▶";
+            useBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                state.currentPrizeIndex = index;
+                prizeSelector.value = String(index);
+                applyPrizeDrawCount(prize);
+                updateStatus();
+                renderPrizeList();
+            });
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "prize-list-item-btn danger";
+            delBtn.title = "删除此奖项";
+            delBtn.textContent = "×";
+            delBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (confirm(`确定删除「${prize.name}」？`)) {
+                    prizes.splice(index, 1);
+                    if (state.currentPrizeIndex >= prizes.length) {
+                        state.currentPrizeIndex = Math.max(0, prizes.length - 1);
+                    }
+                    initPrizeSelector();
+                    applyPrizeDrawCount(getCurrentPrize());
+                    updateStatus();
+                }
+            });
+
+            actions.appendChild(useBtn);
+            actions.appendChild(delBtn);
+
+            item.appendChild(name);
+            item.appendChild(count);
+            item.appendChild(actions);
+            listEl.appendChild(item);
+        });
     }
 
     function getCurrentPrize() {
@@ -920,6 +1082,7 @@
         if (prizeSelector) prizeSelector.value = String(index);
         applyPrizeDrawCount(prizes[index]);
         updateStatus();
+        renderPrizeList();
     }
 
     function updateStatus() {
@@ -927,7 +1090,7 @@
         // currentPrizeName.textContent = prize?.name ?? "-"; // 已移除
         if (prizeCountInfo) prizeCountInfo.textContent = String(prize?.count ?? 0);
         sidebarPrizeLeft.textContent = String(prize?.count ?? 0);
-        
+
         // 显示当前奖项有效参与人数
         if (validParticipantsCountEl) {
              const validCount = getValidParticipants(prize).length;
@@ -935,6 +1098,9 @@
         }
 
         if (poolCountInfo) poolCountInfo.textContent = String(state.participants.length);
+
+        // 同步顶部抽奖信息条
+        updateDrawStats();
         
         // 更新总人数和中奖人数显示
         if (totalParticipantsCount) {
@@ -1009,7 +1175,8 @@
             return;
         }
         actionBtn.disabled = false;
-        actionBtn.textContent = `开始抽取 ${prize.name}`;
+        const hotkeyHint = state.hotkeyEnabled && state.hotkeyKey ? ` [${state.hotkeyKey}]` : "";
+        actionBtn.textContent = `开始抽取 ${prize.name}${hotkeyHint}`;
         delete actionBtn.dataset.mode;
         delete actionBtn.dataset.nextPrizeIndex;
     }
@@ -1475,9 +1642,40 @@
         
         div.appendChild(b);
         div.appendChild(small);
-        // div.appendChild(span);
-        
+
+        // 删除按钮（点击 × 可移除该中奖者）
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "winner-card-delete";
+        delBtn.title = "移除此中奖者";
+        delBtn.setAttribute("aria-label", `移除 ${winner.name}`);
+        delBtn.textContent = "×";
+        delBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (confirm(`确定移除「${winner.name}」的中奖记录？`)) {
+                removeWinner(winner.id, prizeName);
+            }
+        });
+        div.appendChild(delBtn);
+
         contentContainer.prepend(div);
+    }
+
+    function removeWinner(winnerId, prizeName) {
+        const before = state.winners.length;
+        state.winners = state.winners.filter(w => !(String(w.winner.id) === String(winnerId) && w.prizeName === prizeName));
+        if (state.winners.length < before) {
+            saveWinners();
+            // 把对应奖项的 count 补回 1（如果是未超过总数）
+            const prize = prizes.find(p => p.name === prizeName);
+            if (prize) {
+                prize.count = Math.max(0, (prize.count || 0) + 1);
+            }
+            applyNoRepeatFilter();
+            renderWinnersUI();
+            updateStatus();
+            showSaveToast();
+        }
     }
 
     // 特效配置
@@ -1812,7 +2010,9 @@
         state.isSpinning = false;
         state.isContinuousSpinning = false;
         actionBtn.disabled = false;
-        actionBtn.textContent = `开始抽取 ${getCurrentPrize()?.name ?? ""}`;
+        const _cur = getCurrentPrize();
+        const _hk = state.hotkeyEnabled && state.hotkeyKey ? ` [${state.hotkeyKey}]` : "";
+        actionBtn.textContent = `开始抽取 ${_cur?.name ?? ""}${_hk}`;
         updateStatus();
     }
 
@@ -2684,11 +2884,12 @@
         // 优先渲染老虎机，避免被网络请求阻塞
         initPrizeSelector();
         renderMachines(state.machineCount);
-        loadWinners(); 
+        loadWinners();
         loadHistory();
         setupSidebar();
         setupEvents();
         setupScrollController();
+        setupOnboarding();
         updateStatus();
 
         try {

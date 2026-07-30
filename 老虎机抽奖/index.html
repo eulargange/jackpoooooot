@@ -73,10 +73,12 @@
                 <div class="sidebar-hint">
                     剩余名额：<span id="sidebar-prize-left">0</span> | 有效参与：<span id="valid-participants-count">0</span>
                 </div>
+                <div id="prize-list" class="prize-list"></div>
+                <div class="sidebar-hint mt-10">当前共 <span id="prize-count">0</span> 个奖项</div>
             </div>
 
             <div class="config-group">
-                <h3>➕ 临时新增奖项</h3>
+                <h3>➕ 新增奖项</h3>
                 <label for="add-prize-name">奖项名称：</label>
                 <input type="text" id="add-prize-name" placeholder="例如：三等奖第3轮">
                 <label for="add-prize-count" class="mt-10">奖项数量：</label>
@@ -84,7 +86,7 @@
                 <label for="add-prize-draw-count" class="mt-10">默认单次抽取数量：</label>
                 <input type="number" id="add-prize-draw-count" value="3" min="1" max="5" step="1">
                 <button id="add-prize-btn" class="sidebar-btn mt-10" type="button">添加并写入配置</button>
-                <div class="sidebar-hint">新增后会写入 prizes.json（请通过 start_server.ps1 启动）</div>
+                <div class="sidebar-hint">仅当前会话有效，刷新后恢复默认</div>
             </div>
 
             <div class="config-group">
@@ -171,10 +173,71 @@
                     <h1>🎉 标定你的幸运 🎉</h1>
                 </header>
 
+                <!-- 抽奖信息条 -->
+                <div class="draw-stats" id="draw-stats" aria-live="polite">
+                    <div class="draw-stat">
+                        <span class="draw-stat-label">当前奖项</span>
+                        <span class="draw-stat-value" id="stat-current-prize">—</span>
+                    </div>
+                    <div class="draw-stat-divider"></div>
+                    <div class="draw-stat">
+                        <span class="draw-stat-label">剩余名额</span>
+                        <span class="draw-stat-value" id="stat-prize-left">0</span>
+                    </div>
+                    <div class="draw-stat-divider"></div>
+                    <div class="draw-stat">
+                        <span class="draw-stat-label">奖池人数</span>
+                        <span class="draw-stat-value" id="stat-pool-count">0</span>
+                    </div>
+                    <div class="draw-stat-divider"></div>
+                    <div class="draw-stat">
+                        <span class="draw-stat-label">总参与</span>
+                        <span class="draw-stat-value" id="stat-total-count">0</span>
+                    </div>
+                </div>
+
                 <div id="machines-container" class="machines-container" data-count="0"></div>
 
                 <div class="machine-body-bottom">
                     <button id="action-btn" class="spin-button" type="button">抽取</button>
+                </div>
+
+                <!-- 首次使用引导 -->
+                <div id="onboarding-overlay" class="onboarding-overlay" hidden>
+                    <div class="onboarding-card">
+                        <h2>👋 欢迎使用标定你的幸运</h2>
+                        <p>3 步开始你的第一次抽奖：</p>
+                        <ol class="onboarding-steps">
+                            <li>
+                                <span class="onboarding-step-num">1</span>
+                                <div>
+                                    <strong>导入名单</strong>
+                                    <p>点击右上角 <code>⚙️ 设置</code>，上传一列姓名的 Excel 文件</p>
+                                </div>
+                            </li>
+                            <li>
+                                <span class="onboarding-step-num">2</span>
+                                <div>
+                                    <strong>选择奖项</strong>
+                                    <p>在设置面板的"奖项设置"中选择要抽取的奖项</p>
+                                </div>
+                            </li>
+                            <li>
+                                <span class="onboarding-step-num">3</span>
+                                <div>
+                                    <strong>开始抽奖</strong>
+                                    <p>点击中间"抽取"按钮，或按空格键</p>
+                                </div>
+                            </li>
+                        </ol>
+                        <div class="onboarding-actions">
+                            <button type="button" class="onboarding-btn onboarding-btn-primary" id="onboarding-start">立即开始</button>
+                            <label class="onboarding-checkbox">
+                                <input type="checkbox" id="onboarding-dismiss">
+                                不再显示
+                            </label>
+                        </div>
+                    </div>
                 </div>
             </div>
         </section>
@@ -219,6 +282,9 @@
         <span aria-hidden="true">🎰</span>
         <span>返回抽奖</span>
     </button>
+
+    <!-- 设置保存提示 -->
+    <div id="save-toast" class="save-toast" role="status" aria-live="polite">✓ 已保存</div>
 
     <!-- <script src="data.js"></script> -->
     <script src="script.js"></script>
