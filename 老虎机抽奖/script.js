@@ -154,6 +154,7 @@
     const hotkeyEnabledToggle = document.getElementById("hotkey-enabled");
     const continuousPressToggle = document.getElementById("continuous-press");
     const exportBtn = document.getElementById("export-btn");
+    const exportCsvBtn = document.getElementById("export-csv-btn");
     const importInput = document.getElementById("import-json");
     const clearWinnersBtn = document.getElementById("clear-winners-btn");
     const scrollContainer = document.getElementById("scroll-container");
@@ -2174,12 +2175,14 @@
                     state.hotkeyKey = "";
                     hotkeyInput.value = "";
                     saveSettings();
+                    updateStatus();
                     return;
                 }
                 const key = normalizeHotkeyKey(e.key);
                 state.hotkeyKey = key;
                 hotkeyInput.value = key;
                 saveSettings();
+                updateStatus();
             });
             hotkeyInput.value = state.hotkeyKey || "";
         }
@@ -2188,6 +2191,7 @@
             hotkeyEnabledToggle.addEventListener("change", (e) => {
                 state.hotkeyEnabled = !!e.target.checked;
                 saveSettings();
+                updateStatus();
             });
         }
         if (continuousPressToggle) {
@@ -2474,6 +2478,35 @@
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
         });
+
+        if (exportCsvBtn) {
+            exportCsvBtn.addEventListener("click", () => {
+                if (!state.winners || state.winners.length === 0) {
+                    window.alert("暂无中奖名单可导出");
+                    return;
+                }
+                const rows = [["奖项", "工号", "姓名", "中奖时间"]];
+                state.winners.forEach((w) => {
+                    const time = w.timestamp ? new Date(w.timestamp).toLocaleString("zh-CN") : "";
+                    rows.push([w.prizeName || "", String(w.winner?.id ?? ""), String(w.winner?.name ?? ""), time]);
+                });
+                // 简易 CSV 转义（含中文/逗号/引号）
+                const esc = (v) => {
+                    const s = String(v ?? "");
+                    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+                };
+                const csv = "\uFEFF" + rows.map(r => r.map(esc).join(",")).join("\r\n");
+                const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `winners_${new Date().toISOString().slice(0,10).replace(/-/g,"")}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            });
+        }
     }
 
     if (importInput) {

@@ -924,6 +924,69 @@ select {
     transform: scale(1.1);
 }
 
+/* ====== 打印样式（仅打印中奖名单） ====== */
+@media print {
+    html, body {
+        background: #fff !important;
+        color: #000 !important;
+        overflow: visible !important;
+    }
+    .page-nav,
+    .back-to-draw,
+    .save-toast,
+    .photo-wall,
+    .sidebar,
+    .machine-body-bottom,
+    .draw-stats,
+    .onboarding-overlay,
+    #page-draw,
+    #page-history {
+        display: none !important;
+    }
+    .scroll-container {
+        position: static !important;
+        transform: none !important;
+        height: auto !important;
+        width: 100% !important;
+    }
+    .page {
+        height: auto !important;
+        position: static !important;
+        page-break-after: always;
+    }
+    #page-winners .winners-section {
+        background: #fff !important;
+        color: #000 !important;
+        padding: 0 !important;
+    }
+    #page-winners h2 {
+        color: #000 !important;
+        border-color: #000 !important;
+        font-size: 24px;
+        margin-bottom: 20px;
+    }
+    .prize-group {
+        background: #f9f9f9 !important;
+        border: 1px solid #ccc !important;
+        page-break-inside: avoid;
+        margin-bottom: 16px !important;
+    }
+    .prize-group-title {
+        color: #000 !important;
+        background: #eee !important;
+        border-bottom: 1px solid #ccc !important;
+    }
+    .winner-card {
+        background: #fff !important;
+        color: #000 !important;
+        box-shadow: none !important;
+        border: 1px solid #ddd !important;
+    }
+    .winner-card-delete {
+        display: none !important;
+    }
+}
+
 .badge {
     display: inline-block;
     margin-left: 8px;
