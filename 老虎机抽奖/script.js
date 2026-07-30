@@ -322,6 +322,30 @@
         });
     }
 
+    // 关于弹窗
+    function setupAbout() {
+        const aboutBtn = document.getElementById('about-btn');
+        const modal = document.getElementById('about-modal');
+        const closeBtn = modal?.querySelector('.about-close');
+        if (!aboutBtn || !modal) return;
+
+        function open() {
+            modal.removeAttribute('hidden');
+        }
+        function close() {
+            modal.setAttribute('hidden', '');
+        }
+
+        aboutBtn.addEventListener('click', open);
+        closeBtn?.addEventListener('click', close);
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) close();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (!modal.hasAttribute('hidden') && e.key === 'Escape') close();
+        });
+    }
+
     function loadSettings() {
         try {
             const saved = localStorage.getItem(STORAGE_KEY_SETTINGS);
@@ -2953,6 +2977,7 @@
         setupEvents();
         setupScrollController();
         setupOnboarding();
+        setupAbout();
         updateStatus();
 
         try {
@@ -2982,6 +3007,15 @@
 
         // 不等待照片墙加载，避免阻塞主流程
         setupPhotoWalls().catch(console.error);
+    }
+
+    // Service Worker 注册（提供离线能力 + PWA 体验）
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('./sw.js').catch((err) => {
+                console.warn('Service Worker 注册失败', err);
+            });
+        });
     }
 
     // 全局错误捕获

@@ -4,7 +4,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="老虎机抽奖系统，支持 Excel 导入名单、多奖项配置、照片墙、彩纸特效。">
+    <meta name="theme-color" content="#e63946">
     <title>标定幸运</title>
+    <link rel="manifest" href="manifest.webmanifest">
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
     <script src="confetti.browser.min.js"></script>
@@ -283,6 +286,34 @@
         <span aria-hidden="true">🎰</span>
         <span>返回抽奖</span>
     </button>
+
+    <!-- 关于按钮 -->
+    <button id="about-btn" class="about-btn" type="button" aria-label="关于本应用" title="关于">
+        <span aria-hidden="true">ⓘ</span>
+    </button>
+
+    <!-- 关于弹窗 -->
+    <div id="about-modal" class="about-modal" hidden role="dialog" aria-labelledby="about-title" aria-modal="true">
+        <div class="about-card">
+            <button type="button" class="about-close" aria-label="关闭">&times;</button>
+            <div class="about-logo">🎰</div>
+            <h2 id="about-title">标定你的幸运</h2>
+            <div class="about-version" id="about-version">v1.0.0</div>
+            <p class="about-desc">网页端老虎机抽奖系统，年会/团建场景开箱即用。</p>
+            <ul class="about-features">
+                <li>🎯 Excel 一键导入名单</li>
+                <li>🎁 多奖项配置 + 临时新增</li>
+                <li>🎰 1~5 台老虎机并行抽取</li>
+                <li>📷 照片墙 + 彩纸特效</li>
+                <li>🔊 拉杆/转盘/中奖音效</li>
+                <li>💾 JSON 备份 + CSV 导出</li>
+                <li>📱 移动端适配 + 打印友好</li>
+            </ul>
+            <div class="about-footer">
+                <span>键盘快捷键：<code>Space</code> 抽取 · <code>↑↓</code> 翻页 · <code>Esc</code> 关闭弹窗</span>
+            </div>
+        </div>
+    </div>
 
     <!-- 设置保存提示 -->
     <div id="save-toast" class="save-toast" role="status" aria-live="polite">✓ 已保存</div>

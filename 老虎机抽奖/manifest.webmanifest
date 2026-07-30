@@ -1,0 +1,26 @@
+{
+  "name": "标定你的幸运 - 老虎机抽奖",
+  "short_name": "抽奖",
+  "description": "网页端老虎机抽奖系统，支持 Excel 导入名单、多奖项配置、照片墙、彩纸特效，适合年会/团建等线下活动场景。",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1a1a2e",
+  "theme_color": "#e63946",
+  "lang": "zh-CN",
+  "scope": "./",
+  "icons": [
+    {
+      "src": "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='32' fill='%23e63946'/><text x='96' y='132' text-anchor='middle' font-size='110' fill='white'>🎰</text></svg>",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='86' fill='%23e63946'/><text x='256' y='354' text-anchor='middle' font-size='292' fill='white'>🎰</text></svg>",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
