@@ -1,10 +1,11 @@
 // 标定你的幸运 - 离线缓存 Service Worker
-const CACHE_NAME = 'lottery-v1';
+const CACHE_NAME = 'lottery-v2.1';
 const ASSETS = [
     './',
     './index.html',
     './style.css',
     './script.js',
+    './api_client.js',
     './confetti.browser.min.js',
     './prizes.json',
     './manifest.webmanifest',
@@ -29,28 +30,49 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
     e.waitUntil(
         caches.keys().then((keys) =>
-            Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+            Promise.all(keys.filter((k) => k.startsWith('lottery-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
         )
     );
     self.clients.claim();
 });
 
-self.addEventListener('fetch', (e) => {
-    const req = e.request;
-    if (req.method !== 'GET') return;
-    e.respondWith(
-        caches.match(req).then((cached) => {
-            const fetchPromise = fetch(req)
-                .then((res) => {
-                    // 只缓存成功响应
-                    if (res && res.status === 200 && (res.type === 'basic' || res.type === 'cors')) {
-                        const clone = res.clone();
-                        caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
-                    }
-                    return res;
-                })
-                .catch(() => cached);
-            return cached || fetchPromise;
-        })
-    );
+async function refresh(cache, request) {
+    const response = await fetch(request);
+    if (response.status === 200 && (response.type === 'basic' || response.type === 'cors')) {
+        try {
+            const key = new URL(request.url);
+            if (key.pathname.endsWith('/prizes.json')) key.search = '';
+            await cache.put(key.href, response.clone());
+        } catch {
+            // A cache write failure does not invalidate the network response.
+        }
+    }
+    return response;
+}
+
+self.addEventListener('fetch', (event) => {
+    const request = event.request;
+    const { pathname } = new URL(request.url);
+    if (pathname.includes('/api/') || request.method !== 'GET') return;
+
+    const cache = caches.open(CACHE_NAME);
+    if (pathname.endsWith('/prizes.json')) {
+        event.respondWith((async () => {
+            const localCache = await cache;
+            let response;
+            try {
+                response = await refresh(localCache, request);
+                if (response.ok) return response;
+            } catch {
+                // Continue with the cached prize configuration while offline.
+            }
+            return (await localCache.match(request, { ignoreSearch: true })) || response || Response.error();
+        })());
+        return;
+    }
+
+    const cached = cache.then(localCache => localCache.match(request));
+    const network = cache.then(localCache => refresh(localCache, request)).catch(() => Response.error());
+    event.waitUntil(network);
+    event.respondWith(cached.then(response => response || network));
 });

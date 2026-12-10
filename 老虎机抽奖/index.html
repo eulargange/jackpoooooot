@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="classic">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="老虎机抽奖系统，支持 Excel 导入名单、多奖项配置、照片墙、彩纸特效。">
-    <meta name="theme-color" content="#e63946">
-    <title>标定幸运</title>
+    <meta name="description" content="老虎机抽奖系统，支持 Excel 导入名单、多奖项配置、照片墙、彩纸特效、本地持久化与多主题切换。">
+    <meta name="theme-color" content="#b71c1c">
+    <title>标定你的幸运 · 年会抽奖系统</title>
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
@@ -14,9 +14,23 @@
 </head>
 
 <body>
-    <div id="settings-hotspot" class="settings-hotspot"></div>
-    <button id="sidebar-toggle" class="sidebar-toggle" type="button">⚙️ 设置</button>
+    <!-- 左上角轻量常驻控制栏 -->
+    <div id="top-controls" class="top-controls">
+        <button id="sidebar-toggle" class="control-pill control-pill-primary" type="button" title="打开设置面板">
+            <span aria-hidden="true">⚙️</span>
+            <span>设置</span>
+        </button>
+        <button id="fullscreen-toggle" class="control-pill" type="button" title="全屏切换 (F)" aria-label="全屏切换">
+            <span id="fullscreen-icon" aria-hidden="true">⛶</span>
+            <span class="control-pill-text">全屏</span>
+        </button>
+        <div id="sync-status-badge" class="sync-badge is-offline" title="后端同步状态">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span id="sync-status-text">离线模式</span>
+        </div>
+    </div>
 
+    <!-- 左右照片墙 -->
     <div id="photo-wall" class="photo-wall" aria-hidden="true">
         <div class="photo-wall-viewport">
             <div id="photo-wall-track" class="photo-wall-track"></div>
@@ -29,157 +43,297 @@
         </div>
     </div>
 
-    <div id="sidebar" class="sidebar">
+    <!-- 侧边栏遮罩 -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <!-- 设置侧边栏（4-Tab 分组） -->
+    <aside id="sidebar" class="sidebar" aria-label="设置面板">
         <div class="sidebar-header">
-            <h2>设置面板</h2>
-            <button id="sidebar-close" class="close-btn-small" type="button">&times;</button>
+            <div class="sidebar-title-wrap">
+                <h2>⚙️ 控制台</h2>
+                <span class="sidebar-version">v2.0</span>
+            </div>
+            <button id="sidebar-close" class="close-btn-small" type="button" aria-label="关闭设置面板">&times;</button>
         </div>
+
+        <div class="sidebar-tabs" role="tablist" aria-label="设置分组">
+            <button type="button" class="sidebar-tab is-active" role="tab" aria-selected="true" data-tab="data">📂 数据奖项</button>
+            <button type="button" class="sidebar-tab" role="tab" aria-selected="false" data-tab="draw">🎰 抽奖控制</button>
+            <button type="button" class="sidebar-tab" role="tab" aria-selected="false" data-tab="media">🔊 音效氛围</button>
+            <button type="button" class="sidebar-tab" role="tab" aria-selected="false" data-tab="system">🎨 主题备份</button>
+        </div>
+
         <div class="sidebar-content">
-            <div class="config-group">
-                <h3>📂 数据导入</h3>
-                <div class="file-upload">
-                    <label for="excel-upload" class="custom-file-upload">
-                        选择 Excel 文件
+            <!-- Tab 1: 数据与奖项 -->
+            <div class="sidebar-panel is-active" data-panel="data" role="tabpanel">
+                <div class="config-group">
+                    <h3>📂 名单导入</h3>
+                    <div class="file-upload">
+                        <label for="excel-upload" class="custom-file-upload">
+                            📄 选择 Excel 名单 (.xlsx / .xls)
+                        </label>
+                        <input type="file" id="excel-upload" accept=".xlsx, .xls">
+                        <div id="file-name" class="file-name-display">未选择文件</div>
+                    </div>
+                    <div class="quick-actions-row mt-10">
+                        <button id="load-sample-btn" class="sidebar-btn sidebar-btn-gold" type="button">✨ 加载演示名单</button>
+                        <button id="download-template-btn" class="sidebar-btn sidebar-btn-ghost" type="button">⬇️ 名单模板</button>
+                    </div>
+                    <div class="sidebar-metrics mt-10">
+                        <div class="metric-chip">
+                            <span class="metric-label">总人数</span>
+                            <strong id="total-participants-count">0</strong>
+                        </div>
+                        <div class="metric-chip">
+                            <span class="metric-label">已中奖</span>
+                            <strong id="total-winners-count">0</strong>
+                        </div>
+                    </div>
+                    <div class="sidebar-hint">
+                        支持标准列（工号 / 姓名 / 人员分组），也兼容仅一列「姓名」的极简表格。
+                    </div>
+                </div>
+
+                <div class="config-group">
+                    <div class="group-header-row">
+                        <h3>🎁 奖项管理</h3>
+                        <span class="pill-count">共 <span id="prize-count">0</span> 项</span>
+                    </div>
+                    <label for="prize-selector">当前抽取奖项：</label>
+                    <select id="prize-selector"></select>
+                    <label class="toggle-item mt-10">
+                        <input type="checkbox" id="allow-repeat-winner">
+                        <span>允许重复中奖</span>
                     </label>
-                    <input type="file" id="excel-upload" accept=".xlsx, .xls">
-                    <div id="file-name" class="file-name-display">未选择文件</div>
+                    <div class="sidebar-metrics mt-10">
+                        <div class="metric-chip">
+                            <span class="metric-label">剩余名额</span>
+                            <strong id="sidebar-prize-left">0</strong>
+                        </div>
+                        <div class="metric-chip">
+                            <span class="metric-label">有效参与</span>
+                            <strong id="valid-participants-count">0</strong>
+                        </div>
+                    </div>
+                    <div id="prize-list" class="prize-list"></div>
                 </div>
-                <div class="sidebar-hint">
-                    总人数：<span id="total-participants-count">0</span> | 已中奖：<span id="total-winners-count">0</span>
+
+                <div class="config-group" id="prize-editor-group">
+                    <div class="group-header-row">
+                        <h3 id="prize-form-title">➕ 新增奖项</h3>
+                        <button id="cancel-edit-prize-btn" class="text-link-btn" type="button" hidden>取消编辑</button>
+                    </div>
+                    <input type="hidden" id="edit-prize-index" value="">
+                    <label for="add-prize-name">奖项名称：</label>
+                    <input type="text" id="add-prize-name" placeholder="例如：三等奖第3轮">
+                    <div class="input-row-2 mt-10">
+                        <div>
+                            <label for="add-prize-count">总名额：</label>
+                            <input type="number" id="add-prize-count" value="1" min="0" step="1">
+                        </div>
+                        <div>
+                            <label for="add-prize-draw-count">单次抽取(1-5)：</label>
+                            <input type="number" id="add-prize-draw-count" value="3" min="1" max="5" step="1">
+                        </div>
+                    </div>
+                    <label for="add-prize-blacklist" class="mt-10">排除分组（逗号分隔，选填）：</label>
+                    <input type="text" id="add-prize-blacklist" placeholder="例如：3, 4, 9">
+                    <button id="add-prize-btn" class="sidebar-btn sidebar-btn-gold mt-10" type="button">添加并保存配置</button>
+                    <div class="sidebar-hint">连接本地服务时将自动写回 <code>prizes.json</code> 并保留排除名单。</div>
                 </div>
             </div>
 
-            <div class="config-group">
-                <h3>💾 进度管理</h3>
-                <div class="button-group">
-                    <button id="export-btn" class="sidebar-btn" type="button">📤 导出进度 (JSON)</button>
-                    <button id="export-csv-btn" class="sidebar-btn" type="button">📊 导出中奖名单 (CSV)</button>
-                    <label for="import-json" class="sidebar-btn custom-file-upload text-center mt-5">
-                        📥 导入进度
+            <!-- Tab 2: 抽奖控制 -->
+            <div class="sidebar-panel" data-panel="draw" role="tabpanel" hidden>
+                <div class="config-group">
+                    <h3>🎰 老虎机参数</h3>
+                    <label for="machine-count">同时抽取数量 (1-5)：</label>
+                    <input type="number" id="machine-count" value="3" min="1" max="5" step="1">
+                    <label for="spin-duration" class="mt-10">动画时长（秒，2-20）：</label>
+                    <input type="number" id="spin-duration" value="5" min="2" max="20" step="1">
+                    <label for="draw-mode" class="mt-10">抽取节奏：</label>
+                    <select id="draw-mode">
+                        <option value="row-sequence">逐行逐个数字抽取（悬念感强）</option>
+                        <option value="multi-stagger">多行错开同步抽取（节奏紧凑）</option>
+                        <option value="all-sync">一并同时定格（整齐划一）</option>
+                    </select>
+                    <div class="sidebar-hint">
+                        切换奖项时会自动套用该奖项配置的默认单次抽取数。
+                    </div>
+                </div>
+
+                <div class="config-group">
+                    <h3>⌨️ 快捷键与遥控</h3>
+                    <label for="hotkey-input">绑定抽奖按键（聚焦后直接按键）：</label>
+                    <input type="text" id="hotkey-input" placeholder="例如：Space 或 Enter" readonly>
+                    <div class="sidebar-hint">按 Backspace / Delete / Esc 可清空绑定</div>
+                    <label class="toggle-item mt-10">
+                        <input type="checkbox" id="hotkey-enabled">
+                        <span>启用按键触发抽奖</span>
                     </label>
-                    <input type="file" id="import-json" accept=".json">
-                    <button id="clear-winners-btn" class="sidebar-btn sidebar-btn-danger" type="button">🗑️
-                        清空中奖名单</button>
-                </div>
-                <div class="sidebar-hint">
-                    可将当前中奖名单和剩余名额导出，在新电脑上导入以继续抽奖。
+                    <label class="toggle-item mt-10">
+                        <input type="checkbox" id="continuous-press">
+                        <span>连续点按模式（逐位/逐行手动叫停）</span>
+                    </label>
                 </div>
             </div>
 
-            <div class="config-group">
-                <h3>🎁 奖项设置</h3>
-                <label for="prize-selector">选择奖项：</label>
-                <select id="prize-selector"></select>
-                <label class="toggle-item mt-10">
-                    <input type="checkbox" id="allow-repeat-winner">
-                    允许重复中奖
-                </label>
-                <div class="sidebar-hint">
-                    剩余名额：<span id="sidebar-prize-left">0</span> | 有效参与：<span id="valid-participants-count">0</span>
+            <!-- Tab 3: 音效与氛围 -->
+            <div class="sidebar-panel" data-panel="media" role="tabpanel" hidden>
+                <div class="config-group">
+                    <h3>🔊 音效系统</h3>
+                    <label class="toggle-item toggle-master">
+                        <input type="checkbox" id="sound-toggle" checked>
+                        <span>启用全局音效（总开关）</span>
+                    </label>
+
+                    <div id="sound-channels" class="sound-channels mt-10">
+                        <div class="sound-channel">
+                            <div class="sound-channel-head">
+                                <label class="toggle-item">
+                                    <input type="checkbox" id="sound-lever-toggle" checked>
+                                    <span>拉杆音效</span>
+                                </label>
+                                <div class="sound-channel-right">
+                                    <span id="sound-lever-pct" class="volume-pct">100%</span>
+                                    <button type="button" class="mini-preview-btn" data-preview-sound="lever" title="试听">▶</button>
+                                </div>
+                            </div>
+                            <input type="range" id="sound-lever-volume" min="0" max="1" step="0.05" value="1">
+                        </div>
+
+                        <div class="sound-channel">
+                            <div class="sound-channel-head">
+                                <label class="toggle-item">
+                                    <input type="checkbox" id="sound-spin-toggle" checked>
+                                    <span>转盘音效</span>
+                                </label>
+                                <div class="sound-channel-right">
+                                    <span id="sound-spin-pct" class="volume-pct">60%</span>
+                                    <button type="button" class="mini-preview-btn" data-preview-sound="spin" title="试听">▶</button>
+                                </div>
+                            </div>
+                            <input type="range" id="sound-spin-volume" min="0" max="1" step="0.05" value="0.6">
+                        </div>
+
+                        <div class="sound-channel">
+                            <div class="sound-channel-head">
+                                <label class="toggle-item">
+                                    <input type="checkbox" id="sound-rebound-toggle" checked>
+                                    <span>回弹音效</span>
+                                </label>
+                                <div class="sound-channel-right">
+                                    <span id="sound-rebound-pct" class="volume-pct">80%</span>
+                                    <button type="button" class="mini-preview-btn" data-preview-sound="rebound" title="试听">▶</button>
+                                </div>
+                            </div>
+                            <input type="range" id="sound-rebound-volume" min="0" max="1" step="0.05" value="0.8">
+                        </div>
+
+                        <div class="sound-channel">
+                            <div class="sound-channel-head">
+                                <label class="toggle-item">
+                                    <input type="checkbox" id="sound-win-toggle" checked>
+                                    <span>中奖音效</span>
+                                </label>
+                                <div class="sound-channel-right">
+                                    <span id="sound-win-pct" class="volume-pct">100%</span>
+                                    <button type="button" class="mini-preview-btn" data-preview-sound="win" title="试听">▶</button>
+                                </div>
+                            </div>
+                            <input type="range" id="sound-win-volume" min="0" max="1" step="0.05" value="1">
+                        </div>
+                    </div>
                 </div>
-                <div id="prize-list" class="prize-list"></div>
-                <div class="sidebar-hint mt-10">当前共 <span id="prize-count">0</span> 个奖项</div>
-            </div>
 
-            <div class="config-group">
-                <h3>➕ 新增奖项</h3>
-                <label for="add-prize-name">奖项名称：</label>
-                <input type="text" id="add-prize-name" placeholder="例如：三等奖第3轮">
-                <label for="add-prize-count" class="mt-10">奖项数量：</label>
-                <input type="number" id="add-prize-count" value="1" min="1" step="1">
-                <label for="add-prize-draw-count" class="mt-10">默认单次抽取数量：</label>
-                <input type="number" id="add-prize-draw-count" value="3" min="1" max="5" step="1">
-                <button id="add-prize-btn" class="sidebar-btn mt-10" type="button">添加并写入配置</button>
-                <div class="sidebar-hint">仅当前会话有效，刷新后恢复默认</div>
-            </div>
-
-            <div class="config-group">
-                <h3>🎰 多老虎机</h3>
-                <label for="machine-count">同时抽取数量：</label>
-                <input type="number" id="machine-count" value="3" min="1" max="5" step="1">
-                <label for="spin-duration" class="mt-10">动画时长(秒)：</label>
-                <input type="number" id="spin-duration" value="5" min="2" max="20" step="1">
-                <label for="draw-mode" class="mt-10">抽取节奏：</label>
-                <select id="draw-mode">
-                    <option value="row-sequence">逐行逐个数字抽取</option>
-                    <option value="multi-stagger">多行逐个抽取</option>
-                    <option value="all-sync">一并同时抽取</option>
-                </select>
-                <div class="sidebar-hint">
-                    每次点击会同时抽取对应数量的中奖者
+                <div class="config-group">
+                    <h3>🖼️ 左右照片墙</h3>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="photo-wall-toggle">
+                        <span>启用照片墙</span>
+                    </label>
+                    <div class="input-row-2 mt-10">
+                        <div>
+                            <label for="photo-wall-cols">列数 (1-9)：</label>
+                            <input type="number" id="photo-wall-cols" value="3" min="1" max="9" step="1">
+                        </div>
+                        <div>
+                            <label for="photo-wall-width">宽度占比 (%)：</label>
+                            <input type="number" id="photo-wall-width" value="23" min="10" max="50" step="1">
+                        </div>
+                    </div>
+                    <div class="sidebar-hint">将参与者照片放入 <code>photowall/</code> 目录即可自动加载滚动。</div>
                 </div>
             </div>
 
-            <div class="config-group">
-                <h3>🔊 音效设置</h3>
-                <label class="toggle-item mt-5">
-                    <input type="checkbox" id="sound-toggle" checked>
-                    启用音效
-                </label>
-                <label class="toggle-item">
-                    <input type="checkbox" id="sound-lever-toggle">
-                    启用拉杆音效
-                </label>
-                <label for="sound-lever-volume" class="mt-5">拉杆音量：</label>
-                <input type="range" id="sound-lever-volume" min="0" max="1" step="0.05" value="1">
-                <label class="toggle-item mt-5">
-                    <input type="checkbox" id="sound-spin-toggle">
-                    启用转盘音效
-                </label>
-                <label for="sound-spin-volume" class="mt-5">转盘音量：</label>
-                <input type="range" id="sound-spin-volume" min="0" max="1" step="0.05" value="0.6">
-                <label class="toggle-item mt-5">
-                    <input type="checkbox" id="sound-rebound-toggle">
-                    启用回弹音效
-                </label>
-                <label for="sound-rebound-volume" class="mt-5">回弹音量：</label>
-                <input type="range" id="sound-rebound-volume" min="0" max="1" step="0.05" value="0.8">
-                <label class="toggle-item mt-5">
-                    <input type="checkbox" id="sound-win-toggle">
-                    启用中奖音效
-                </label>
-                <label for="sound-win-volume" class="mt-5">中奖音量：</label>
-                <input type="range" id="sound-win-volume" min="0" max="1" step="0.05" value="1">
-            </div>
+            <!-- Tab 4: 主题与备份 -->
+            <div class="sidebar-panel" data-panel="system" role="tabpanel" hidden>
+                <div class="config-group">
+                    <h3>🎨 视觉主题与标题</h3>
+                    <label for="custom-title-input">活动主标题：</label>
+                    <input type="text" id="custom-title-input" value="标定你的幸运" maxlength="32" placeholder="输入年会/活动主标题">
 
-            <div class="config-group">
-                <h3>⌨️ 按键绑定</h3>
-                <label for="hotkey-input">绑定按键：</label>
-                <input type="text" id="hotkey-input" placeholder="例如：Space 或 Enter">
-                <div class="sidebar-hint">按键仅记录最后一次按下的键名</div>
-                <label class="toggle-item mt-10">
-                    <input type="checkbox" id="hotkey-enabled">
-                    启用按键触发
-                </label>
-                <label class="toggle-item mt-10">
-                    <input type="checkbox" id="continuous-press">
-                    连续点按
-                </label>
-            </div>
-            <div class="config-group">
-                <h3>🖼️ 照片墙</h3>
-                <label class="toggle-item">
-                    <input type="checkbox" id="photo-wall-toggle">
-                    启用照片墙
-                </label>
-                <label for="photo-wall-cols" class="mt-10">列数(1-9)：</label>
-                <input type="number" id="photo-wall-cols" value="3" min="1" max="9" step="1">
-                <label for="photo-wall-width" class="mt-10">宽度占比(%)：</label>
-                <input type="number" id="photo-wall-width" value="23" min="10" max="50" step="1">
+                    <label class="mt-10">主题配色：</label>
+                    <div class="theme-picker" id="theme-picker">
+                        <button type="button" class="theme-swatch is-active" data-theme-value="classic">
+                            <span class="swatch-dot swatch-classic"></span>
+                            <span>经典红金</span>
+                        </button>
+                        <button type="button" class="theme-swatch" data-theme-value="obsidian">
+                            <span class="swatch-dot swatch-obsidian"></span>
+                            <span>曜黑鎏金</span>
+                        </button>
+                        <button type="button" class="theme-swatch" data-theme-value="cyber">
+                            <span class="swatch-dot swatch-cyber"></span>
+                            <span>赛博紫金</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="config-group">
+                    <h3>💾 进度导入导出</h3>
+                    <div class="button-group">
+                        <button id="export-btn" class="sidebar-btn sidebar-btn-gold" type="button">📤 导出完整进度 (JSON)</button>
+                        <button id="export-csv-btn" class="sidebar-btn sidebar-btn-ghost" type="button">📊 导出中奖名单 (CSV)</button>
+                        <label for="import-json" class="sidebar-btn sidebar-btn-ghost text-center">
+                            📥 导入进度文件 (JSON)
+                        </label>
+                        <input type="file" id="import-json" accept=".json">
+                    </div>
+                </div>
+
+                <div class="config-group" id="server-backup-group">
+                    <div class="group-header-row">
+                        <h3>🗄️ 服务端快照</h3>
+                        <button id="refresh-backups-btn" class="text-link-btn" type="button">刷新</button>
+                    </div>
+                    <button id="create-backup-btn" class="sidebar-btn sidebar-btn-ghost" type="button">📸 立即创建服务端备份</button>
+                    <div id="backup-list" class="backup-list mt-10">
+                        <div class="sidebar-hint">连接本地服务后可查看与恢复历史快照</div>
+                    </div>
+                </div>
+
+                <div class="config-group config-group-danger">
+                    <h3>⚠️ 危险操作</h3>
+                    <button id="clear-winners-btn" class="sidebar-btn sidebar-btn-danger" type="button">🗑️ 清空中奖名单与历史</button>
+                    <div class="sidebar-hint">清空前建议先导出 JSON 或创建服务端快照。</div>
+                </div>
             </div>
         </div>
-    </div>
+    </aside>
 
+    <!-- 三屏视差主容器 -->
     <div id="scroll-container" class="scroll-container">
+        <!-- Page 1: 抽奖主舞台 -->
         <section id="page-draw" class="page">
             <div class="container">
                 <header>
-                    <h1>🎉 标定你的幸运 🎉</h1>
+                    <h1 id="main-title">🎉 标定你的幸运 🎉</h1>
                 </header>
 
                 <!-- 抽奖信息条 -->
                 <div class="draw-stats" id="draw-stats" aria-live="polite">
-                    <div class="draw-stat">
+                    <div class="draw-stat draw-stat-prize">
                         <span class="draw-stat-label">当前奖项</span>
                         <span class="draw-stat-value" id="stat-current-prize">—</span>
                     </div>
@@ -190,7 +344,7 @@
                     </div>
                     <div class="draw-stat-divider"></div>
                     <div class="draw-stat">
-                        <span class="draw-stat-label">奖池人数</span>
+                        <span class="draw-stat-label">有效奖池</span>
                         <span class="draw-stat-value" id="stat-pool-count">0</span>
                     </div>
                     <div class="draw-stat-divider"></div>
@@ -209,33 +363,37 @@
                 <!-- 首次使用引导 -->
                 <div id="onboarding-overlay" class="onboarding-overlay" hidden>
                     <div class="onboarding-card">
-                        <h2>👋 欢迎使用标定你的幸运</h2>
-                        <p>3 步开始你的第一次抽奖：</p>
+                        <div class="onboarding-badge">快速上手</div>
+                        <h2>👋 欢迎使用「标定你的幸运」</h2>
+                        <p>3 步即可开启一场仪式感拉满的年会抽奖：</p>
                         <ol class="onboarding-steps">
                             <li>
                                 <span class="onboarding-step-num">1</span>
                                 <div>
-                                    <strong>导入名单</strong>
-                                    <p>点击右上角 <code>⚙️ 设置</code>，上传一列姓名的 Excel 文件</p>
+                                    <strong>导入参与名单</strong>
+                                    <p>点击左上角 <code>⚙️ 设置</code>，上传 Excel 名单（兼容单列姓名或工号+姓名）</p>
                                 </div>
                             </li>
                             <li>
                                 <span class="onboarding-step-num">2</span>
                                 <div>
-                                    <strong>选择奖项</strong>
-                                    <p>在设置面板的"奖项设置"中选择要抽取的奖项</p>
+                                    <strong>确认当前奖项</strong>
+                                    <p>在「数据奖项」中选择或编辑奖项，支持排除指定分组</p>
                                 </div>
                             </li>
                             <li>
                                 <span class="onboarding-step-num">3</span>
                                 <div>
-                                    <strong>开始抽奖</strong>
-                                    <p>点击中间"抽取"按钮，或按空格键</p>
+                                    <strong>开始大屏抽奖</strong>
+                                    <p>点击下方金按钮开始，或按 <code>F</code> 进入全屏、绑定空格键遥控</p>
                                 </div>
                             </li>
                         </ol>
                         <div class="onboarding-actions">
-                            <button type="button" class="onboarding-btn onboarding-btn-primary" id="onboarding-start">立即开始</button>
+                            <div class="onboarding-btn-group">
+                                <button type="button" class="onboarding-btn onboarding-btn-primary" id="onboarding-sample">✨ 加载演示名单体验</button>
+                                <button type="button" class="onboarding-btn onboarding-btn-ghost" id="onboarding-start">我自己导入</button>
+                            </div>
                             <label class="onboarding-checkbox">
                                 <input type="checkbox" id="onboarding-dismiss">
                                 不再显示
@@ -246,19 +404,39 @@
             </div>
         </section>
 
+        <!-- Page 2: 中奖名单 -->
         <section id="page-winners" class="page">
             <div class="container">
                 <div class="winners-section">
-                    <h2>🏆 中奖名单 🏆</h2>
+                    <div class="section-header-bar">
+                        <div class="section-title-group">
+                            <h2>🏆 中奖名单</h2>
+                            <span class="section-badge" id="winners-page-count">0 人</span>
+                        </div>
+                        <div class="section-toolbar">
+                            <input type="search" id="winners-search" class="toolbar-input" placeholder="搜索姓名或工号..." aria-label="搜索中奖者">
+                            <select id="winners-filter" class="toolbar-select" aria-label="按奖项筛选">
+                                <option value="">全部奖项</option>
+                            </select>
+                            <button type="button" id="winners-export-csv-btn" class="toolbar-btn" title="导出 CSV">📊 导出</button>
+                            <button type="button" id="print-winners-btn" class="toolbar-btn" title="打印中奖名单">🖨️ 打印</button>
+                        </div>
+                    </div>
                     <div id="winners-list"></div>
                 </div>
             </div>
         </section>
 
+        <!-- Page 3: 历史记录 -->
         <section id="page-history" class="page">
             <div class="container">
                 <div class="history-section">
-                    <h2>🧾 历史记录 🧾</h2>
+                    <div class="section-header-bar">
+                        <div class="section-title-group">
+                            <h2>🧾 抽奖历史</h2>
+                            <span class="section-badge" id="history-page-count">0 条</span>
+                        </div>
+                    </div>
                     <div id="history-list"></div>
                 </div>
             </div>
@@ -298,27 +476,40 @@
             <button type="button" class="about-close" aria-label="关闭">&times;</button>
             <div class="about-logo">🎰</div>
             <h2 id="about-title">标定你的幸运</h2>
-            <div class="about-version" id="about-version">v1.0.0</div>
-            <p class="about-desc">网页端老虎机抽奖系统，年会/团建场景开箱即用。</p>
+            <div class="about-version" id="about-version">v2.0.0</div>
+            <p class="about-desc">高质感年会/团建老虎机抽奖系统，支持跨平台本地持久化与多主题大屏展示。</p>
             <ul class="about-features">
-                <li>🎯 Excel 一键导入名单</li>
-                <li>🎁 多奖项配置 + 临时新增</li>
-                <li>🎰 1~5 台老虎机并行抽取</li>
-                <li>📷 照片墙 + 彩纸特效</li>
-                <li>🔊 拉杆/转盘/中奖音效</li>
-                <li>💾 JSON 备份 + CSV 导出</li>
-                <li>📱 移动端适配 + 打印友好</li>
+                <li>🎯 单/多列 Excel 兼容导入</li>
+                <li>🔒 密码学安全随机洗牌</li>
+                <li>🎁 奖项就地编辑与分组排除</li>
+                <li>🎰 1~5 台 3D 滚筒并行抽取</li>
+                <li>🎨 3 套主题与自定义主标题</li>
+                <li>🗄️ 本地服务自动落盘与快照</li>
+                <li>🔊 4 轨独立音效与实时试听</li>
+                <li>📊 名单搜索筛选、CSV 与打印</li>
             </ul>
             <div class="about-footer">
-                <span>键盘快捷键：<code>Space</code> 抽取 · <code>↑↓</code> 翻页 · <code>Esc</code> 关闭弹窗</span>
+                <span>快捷键：<code>Space</code> 抽取 · <code>↑↓</code> 翻页 · <code>F</code> 全屏 · <code>Esc</code> 关闭弹窗</span>
             </div>
         </div>
     </div>
 
-    <!-- 设置保存提示 -->
-    <div id="save-toast" class="save-toast" role="status" aria-live="polite">✓ 已保存</div>
+    <!-- 自定义确认弹窗 -->
+    <div id="confirm-modal" class="confirm-modal" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div class="confirm-card">
+            <h3 id="confirm-title">请确认</h3>
+            <p id="confirm-message"></p>
+            <div class="confirm-actions">
+                <button type="button" id="confirm-cancel" class="confirm-btn confirm-btn-cancel">取消</button>
+                <button type="button" id="confirm-ok" class="confirm-btn confirm-btn-ok">确认</button>
+            </div>
+        </div>
+    </div>
 
-    <!-- <script src="data.js"></script> -->
+    <!-- 统一 Toast 通知容器 -->
+    <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
+
+    <script src="api_client.js"></script>
     <script src="script.js"></script>
 </body>
 
