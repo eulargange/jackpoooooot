@@ -1,55 +1,77 @@
 (function () {
+    "use strict";
+
     const REEL_COUNT = 8;
     const MAIN_REPEAT = 36;
     const MAIN_ITEM_HEIGHT = 156;
     const CHAR_SET = "2749135680";
+    const FAST_STOP_SPEED_MULT = 6;
+    const ALL_REEL_INDEXES = Array.from({ length: REEL_COUNT }, (_, i) => i);
+    const STAGE_CHANNEL_NAME = "lottery-stage-v3";
+
+    const PROGRAM_PRESETS = {
+        warmup: { label: "暖场快抽", spinDuration: 3, drawMode: "all-sync" },
+        standard: { label: "常规颁奖", spinDuration: 5, drawMode: "multi-stagger" },
+        finale: { label: "压轴单抽", spinDuration: 8, drawMode: "row-sequence" }
+    };
 
     const ANIM_CONFIG = {
-        REEL_DELAY_MS: 600,
-        MACHINE_DELAY_BUFFER_MS: 1000,
-        DOM_START_DELAY_MS: 50,
+        REEL_DELAY_MS: 540,
+        DOM_START_DELAY_MS: 45,
         SPEED_FACTOR: 15,
         OVERSHOOT_MIN: 1.05,
-        OVERSHOOT_RANGE: 0.25,
-        REBOUND_MIN_MS: 200,
-        REBOUND_RANGE_MS: 180,
+        OVERSHOOT_RANGE: 0.22,
+        REBOUND_MIN_MS: 190,
+        REBOUND_RANGE_MS: 150,
         REBOUND_END_MULT_2: 1.25,
         REBOUND_END_MULT_1: 1.4,
-        HOLD_BASE: 200,
+        HOLD_BASE: 190,
         HOLD_STEP: 12,
-        HOLD_JITTER: 80,
+        HOLD_JITTER: 70,
         HOLD_END_REDUCTION: 40,
         HOLD_MIN: 20,
         HOLD_SCALE: 0.5,
         SETTLE_MIN_MS: 70,
-        SETTLE_RANGE_MS: 70,
+        SETTLE_RANGE_MS: 65,
         SETTLE_END_MULT: 1.1,
         FINAL_SETTLE_SPEED_MULT: 0.5,
-        REEL_EXTRA_END_3: 120,
-        REEL_EXTRA_END_2: 220,
-        REEL_EXTRA_END_1: 320,
-        LAST_REEL_EXTRA_MS: 120,
-        MAX_WAIT_MS: 280
+        REEL_EXTRA_END_3: 110,
+        REEL_EXTRA_END_2: 200,
+        REEL_EXTRA_END_1: 300,
+        LAST_REEL_EXTRA_MS: 110,
+        MAX_WAIT_MS: 260
     };
-    const FAST_STOP_SPEED_MULT = 6;
-    const ALL_REEL_INDEXES = Array.from({ length: REEL_COUNT }, (_, i) => i);
 
-    const STORAGE_KEY_PRIZES = "lottery_prizes_v1";
-    const STORAGE_KEY_PENDING_PRIZE_CONFIG = "lottery_pending_prize_config_v1";
-    const STORAGE_KEY_WINNERS = "lottery_winners_v1";
-    const STORAGE_KEY_SETTINGS = "lottery_settings_v1";
-    const STORAGE_KEY_HISTORY = "lottery_history_v1";
-    const STORAGE_KEY_PARTICIPANTS = "lottery_participants_v1";
-    const ONBOARDING_KEY = "lottery_onboarding_dismissed";
+    // 独立存储键：彩排与正式场彻底隔离
+    const STORAGE_KEY_SETTINGS = "lottery_settings_v3";
+    const STORAGE_KEY_META = "lottery_meta_v3";
+    const STORAGE_KEY_LIVE = "lottery_live_bundle_v3";
+    const STORAGE_KEY_REHEARSAL = "lottery_rehearsal_bundle_v3";
+    const ONBOARDING_KEY = "lottery_onboarding_dismissed_v3";
 
     const backend = window.LotteryBackend || null;
+    const audio = window.LotteryAudioEngine ? new window.LotteryAudioEngine() : null;
+    const stageChannel = "BroadcastChannel" in window ? new BroadcastChannel(STAGE_CHANNEL_NAME) : null;
 
     let prizes = [];
-    let prizeConfigWriteQueue = Promise.resolve();
     let backendOnline = false;
+    let stageSeq = 0;
+    let stageWindowRef = null;
     let winnersSearchQuery = "";
     let winnersFilterPrize = "";
     let confirmResolver = null;
+    let activeSpinTimers = [];
+    const spinWaiters = new Set();
+    const live = window.ShowClient;
+    const el = id => document.getElementById(id);
+    const safe = s => { const n = document.createElement("span"); n.textContent = String(s); return n.innerHTML; };
+    const locked = () => state.isContinuousSpinning || state.isSpinning || state.phase !== "idle" || state.blackout || live.busy;
+    let director, opening, loadingRoster = false, initialized = false;
+    let liveError = false, restoredLegacy = false;
+    let rosterLabel = "", invalidRoster = false;
+    let activeSpinAborted = false;
+    let stepDrawState = null;
+    let stepDrawBusy = false;
 
     // ====== 统一非阻塞 Toast & 自定义确认弹窗 ======
     function showToast(message, type = "info", durationMs = 2600) {
@@ -59,17 +81,10 @@
         item.className = `toast-item toast-${type}`;
         item.textContent = String(message || "");
         container.appendChild(item);
-
-        // 限制同时最多 3 条
-        while (container.children.length > 3) {
-            container.removeChild(container.firstChild);
-        }
-
+        while (container.children.length > 3) container.removeChild(container.firstChild);
         window.setTimeout(() => {
             item.classList.add("is-leaving");
-            window.setTimeout(() => {
-                if (item.parentNode === container) container.removeChild(item);
-            }, 220);
+            window.setTimeout(() => item.remove(), 220);
         }, durationMs);
     }
 
@@ -88,7 +103,6 @@
         cancelBtn.textContent = options.cancelText || "取消";
         okBtn.classList.toggle("is-danger", !!options.danger);
         modalEl.removeAttribute("hidden");
-
         return new Promise((resolve) => {
             confirmResolver = (result) => {
                 modalEl.setAttribute("hidden", "");
@@ -100,283 +114,237 @@
 
     function setupConfirmModal() {
         const modalEl = document.getElementById("confirm-modal");
-        const okBtn = document.getElementById("confirm-ok");
-        const cancelBtn = document.getElementById("confirm-cancel");
-        if (!modalEl) return;
-        okBtn?.addEventListener("click", () => confirmResolver && confirmResolver(true));
-        cancelBtn?.addEventListener("click", () => confirmResolver && confirmResolver(false));
-        modalEl.addEventListener("click", (e) => {
+        document.getElementById("confirm-ok")?.addEventListener("click", () => confirmResolver && confirmResolver(true));
+        document.getElementById("confirm-cancel")?.addEventListener("click", () => confirmResolver && confirmResolver(false));
+        modalEl?.addEventListener("click", (e) => {
             if (e.target === modalEl && confirmResolver) confirmResolver(false);
         });
     }
 
-    // ====== 音效控制器（修复总开关与回弹负延迟 + 支持试听） ======
-    const audioController = {
-        spin: new Audio("wav/抽奖转盘声.mp3"),
-        win: new Audio("wav/中奖音效.mp3"),
-        lever: new Audio("wav/拉杆声.mp3"),
-        rebound: new Audio("wav/回弹声.mp3"),
-        fadeTimer: null,
-        init() {
-            this.spin.loop = true;
-            this.spin.volume = 0.6;
-            this.win.volume = 1.0;
-            this.lever.volume = 1.0;
-            this.rebound.volume = 0.8;
-        },
-        canPlay(channel) {
-            if (typeof state === "undefined") return false;
-            return !!state.masterSoundEnabled && !!state.soundEnabled[channel];
-        },
-        playSpin() {
-            if (!this.canPlay("spin")) return;
-            if (this.fadeTimer) {
-                clearInterval(this.fadeTimer);
-                this.fadeTimer = null;
-            }
-            this.spin.currentTime = 0;
-            this.spin.volume = state.soundVolume.spin ?? 0.6;
-            this.spin.play().catch((e) => console.warn("Audio play failed", e));
-        },
-        stopSpin() {
-            if (this.fadeTimer) {
-                clearInterval(this.fadeTimer);
-                this.fadeTimer = null;
-            }
-            if (!this.canPlay("spin")) {
-                this.spin.pause();
-                this.spin.currentTime = 0;
-                return;
-            }
-            this.fadeTimer = setInterval(() => {
-                if (this.spin.volume > 0.06) {
-                    this.spin.volume = Math.max(0, this.spin.volume - 0.1);
-                } else {
-                    clearInterval(this.fadeTimer);
-                    this.fadeTimer = null;
-                    this.spin.pause();
-                    this.spin.currentTime = 0;
-                    this.spin.volume = state.soundVolume.spin ?? 0.6;
-                }
-            }, 45);
-        },
-        playWin() {
-            if (!this.canPlay("win")) return;
-            this.win.currentTime = 0;
-            this.win.volume = state.soundVolume.win ?? 1;
-            this.win.play().catch((e) => console.warn("Audio play failed", e));
-        },
-        playLever() {
-            if (!this.canPlay("lever")) return;
-            this.lever.currentTime = 0;
-            this.lever.volume = state.soundVolume.lever ?? 1;
-            this.lever.play().catch((e) => console.warn("Audio play failed", e));
-        },
-        playRebound() {
-            if (!this.canPlay("rebound")) return;
-            const reboundInstance = this.rebound.cloneNode(true);
-            reboundInstance.volume = state.soundVolume.rebound ?? 0.8;
-            reboundInstance.play().catch((e) => console.warn("Audio play failed", e));
-        },
-        playPreview(channel) {
-            const srcMap = {
-                lever: this.lever,
-                spin: this.spin,
-                rebound: this.rebound,
-                win: this.win
-            };
-            const base = srcMap[channel];
-            if (!base) return;
-            const clip = base.cloneNode(true);
-            clip.loop = false;
-            clip.volume = state.soundVolume[channel] ?? 0.8;
-            clip.play().catch(() => showToast("音频播放被浏览器拦截，请先点击页面", "warning"));
-            if (channel === "spin") {
-                window.setTimeout(() => {
-                    clip.pause();
-                    clip.currentTime = 0;
-                }, 1400);
-            }
-        }
-    };
-    audioController.init();
-
     // ====== DOM 引用 ======
-    const sidebarToggle = document.getElementById("sidebar-toggle");
-    const sidebar = document.getElementById("sidebar");
-    const sidebarBackdrop = document.getElementById("sidebar-backdrop");
-    const sidebarClose = document.getElementById("sidebar-close");
-    const fullscreenToggle = document.getElementById("fullscreen-toggle");
-    const fullscreenIcon = document.getElementById("fullscreen-icon");
-    const syncStatusBadge = document.getElementById("sync-status-badge");
-    const syncStatusText = document.getElementById("sync-status-text");
+    const els = {
+        rehearsalBanner: document.getElementById("rehearsal-banner"),
+        openLiveHandoffBtn: document.getElementById("open-live-handoff-btn"),
+        sidebarHandoffBtn: document.getElementById("sidebar-handoff-btn"),
+        resetRehearsalBtn: document.getElementById("reset-rehearsal-btn"),
+        modeDetailHint: document.getElementById("mode-detail-hint"),
+        modeStatusBadge: document.getElementById("mode-status-badge"),
+        blackoutCurtain: document.getElementById("blackout-curtain"),
+        blackoutTitle: document.getElementById("blackout-title"),
+        blackoutBtn: document.getElementById("blackout-btn"),
+        pureStageBtn: document.getElementById("pure-stage-btn"),
+        openStageBtn: document.getElementById("open-stage-btn"),
+        talkDuckBtn: document.getElementById("talk-duck-btn"),
+        fullscreenToggle: document.getElementById("fullscreen-toggle"),
+        fullscreenIcon: document.getElementById("fullscreen-icon"),
+        syncStatusBadge: document.getElementById("sync-status-badge"),
+        syncStatusText: document.getElementById("sync-status-text"),
 
-    const excelInput = document.getElementById("excel-upload");
-    const fileNameDisplay = document.getElementById("file-name");
-    const loadSampleBtn = document.getElementById("load-sample-btn");
-    const downloadTemplateBtn = document.getElementById("download-template-btn");
-    const prizeSelector = document.getElementById("prize-selector");
-    const prizeFormTitle = document.getElementById("prize-form-title");
-    const editPrizeIndexInput = document.getElementById("edit-prize-index");
-    const cancelEditPrizeBtn = document.getElementById("cancel-edit-prize-btn");
-    const addPrizeNameInput = document.getElementById("add-prize-name");
-    const addPrizeCountInput = document.getElementById("add-prize-count");
-    const addPrizeDrawCountInput = document.getElementById("add-prize-draw-count");
-    const addPrizeBlacklistInput = document.getElementById("add-prize-blacklist");
-    const addPrizeBtn = document.getElementById("add-prize-btn");
+        sidebarToggle: document.getElementById("sidebar-toggle"),
+        sidebar: document.getElementById("sidebar"),
+        sidebarBackdrop: document.getElementById("sidebar-backdrop"),
+        sidebarClose: document.getElementById("sidebar-close"),
 
-    const machineCountInput = document.getElementById("machine-count");
-    const spinDurationInput = document.getElementById("spin-duration");
-    const drawModeSelect = document.getElementById("draw-mode");
-    const allowRepeatWinnerToggle = document.getElementById("allow-repeat-winner");
-    const sidebarPrizeLeft = document.getElementById("sidebar-prize-left");
-    const validParticipantsCountEl = document.getElementById("valid-participants-count");
-    const hotkeyInput = document.getElementById("hotkey-input");
-    const hotkeyEnabledToggle = document.getElementById("hotkey-enabled");
-    const continuousPressToggle = document.getElementById("continuous-press");
+        excelInput: document.getElementById("excel-upload"),
+        fileNameDisplay: document.getElementById("file-name"),
+        collisionAlert: document.getElementById("roster-collision-alert"),
+        loadSampleBtn: document.getElementById("load-sample-btn"),
+        downloadTemplateBtn: document.getElementById("download-template-btn"),
+        totalParticipantsCount: document.getElementById("total-participants-count"),
+        totalWinnersCount: document.getElementById("total-winners-count"),
 
-    const soundMasterToggle = document.getElementById("sound-toggle");
-    const soundChannelsEl = document.getElementById("sound-channels");
-    const soundLeverToggle = document.getElementById("sound-lever-toggle");
-    const soundSpinToggle = document.getElementById("sound-spin-toggle");
-    const soundWinToggle = document.getElementById("sound-win-toggle");
-    const soundReboundToggle = document.getElementById("sound-rebound-toggle");
-    const soundLeverVolumeInput = document.getElementById("sound-lever-volume");
-    const soundSpinVolumeInput = document.getElementById("sound-spin-volume");
-    const soundWinVolumeInput = document.getElementById("sound-win-volume");
-    const soundReboundVolumeInput = document.getElementById("sound-rebound-volume");
+        prizeSelector: document.getElementById("prize-selector"),
+        allowRepeatToggle: document.getElementById("allow-repeat-winner"),
+        sidebarPrizeTotal: document.getElementById("sidebar-prize-total"),
+        sidebarPrizeIssued: document.getElementById("sidebar-prize-issued"),
+        sidebarPrizeLeft: document.getElementById("sidebar-prize-left"),
+        eligibilityPreview: document.getElementById("eligibility-preview"),
+        prizeList: document.getElementById("prize-list"),
+        prizeCount: document.getElementById("prize-count"),
 
-    const photoWallToggle = document.getElementById("photo-wall-toggle");
-    const photoWallColsInput = document.getElementById("photo-wall-cols");
-    const photoWallWidthInput = document.getElementById("photo-wall-width");
+        prizeFormTitle: document.getElementById("prize-form-title"),
+        editPrizeIndex: document.getElementById("edit-prize-index"),
+        cancelEditPrizeBtn: document.getElementById("cancel-edit-prize-btn"),
+        addPrizeName: document.getElementById("add-prize-name"),
+        addPrizeCount: document.getElementById("add-prize-count"),
+        addPrizeDrawCount: document.getElementById("add-prize-draw-count"),
+        addPrizePreset: document.getElementById("add-prize-preset"),
+        addPrizeGrand: document.getElementById("add-prize-grand"),
+        addPrizePoster: document.getElementById("add-prize-poster"),
+        addPrizeBlacklist: document.getElementById("add-prize-blacklist"),
+        addPrizeExcludedIds: document.getElementById("add-prize-excluded-ids"),
+        addPrizeBtn: document.getElementById("add-prize-btn"),
 
-    const customTitleInput = document.getElementById("custom-title-input");
-    const mainTitleEl = document.getElementById("main-title");
-    const themePickerEl = document.getElementById("theme-picker");
+        presetCards: document.getElementById("preset-cards"),
+        machineCountInput: document.getElementById("machine-count"),
+        spinDurationInput: document.getElementById("spin-duration"),
+        drawModeSelect: document.getElementById("draw-mode"),
+        showIdlePosterToggle: document.getElementById("show-idle-poster-toggle"),
+        hotkeyInput: document.getElementById("hotkey-input"),
+        hotkeyEnabledToggle: document.getElementById("hotkey-enabled"),
+        continuousPressToggle: document.getElementById("continuous-press"),
 
-    const exportBtn = document.getElementById("export-btn");
-    const exportCsvBtn = document.getElementById("export-csv-btn");
-    const importInput = document.getElementById("import-json");
-    const clearWinnersBtn = document.getElementById("clear-winners-btn");
-    const createBackupBtn = document.getElementById("create-backup-btn");
-    const refreshBackupsBtn = document.getElementById("refresh-backups-btn");
-    const backupListEl = document.getElementById("backup-list");
+        bgmUpload: document.getElementById("bgm-upload"),
+        bgmFileName: document.getElementById("bgm-file-name"),
+        bgmToggle: document.getElementById("bgm-toggle"),
+        bgmVolume: document.getElementById("bgm-volume"),
+        bgmVolPct: document.getElementById("bgm-vol-pct"),
+        soundMasterToggle: document.getElementById("sound-toggle"),
+        synthFallbackToggle: document.getElementById("synth-fallback-toggle"),
+        soundChannels: document.getElementById("sound-channels"),
+        soundLeverToggle: document.getElementById("sound-lever-toggle"),
+        soundSpinToggle: document.getElementById("sound-spin-toggle"),
+        soundReboundToggle: document.getElementById("sound-rebound-toggle"),
+        soundWinToggle: document.getElementById("sound-win-toggle"),
+        soundLeverVolume: document.getElementById("sound-lever-volume"),
+        soundSpinVolume: document.getElementById("sound-spin-volume"),
+        soundReboundVolume: document.getElementById("sound-rebound-volume"),
+        soundWinVolume: document.getElementById("sound-win-volume"),
+        testFiveLockBtn: document.getElementById("test-five-lock-btn"),
 
-    const scrollContainer = document.getElementById("scroll-container");
-    const machinesContainer = document.getElementById("machines-container");
-    const actionBtn = document.getElementById("action-btn");
-    const winnersList = document.getElementById("winners-list");
-    const historyList = document.getElementById("history-list");
-    const winnersSearchInput = document.getElementById("winners-search");
-    const winnersFilterSelect = document.getElementById("winners-filter");
-    const winnersExportCsvBtn = document.getElementById("winners-export-csv-btn");
-    const printWinnersBtn = document.getElementById("print-winners-btn");
-    const winnersPageCountEl = document.getElementById("winners-page-count");
-    const historyPageCountEl = document.getElementById("history-page-count");
+        liteModeToggle: document.getElementById("lite-mode-toggle"),
+        photoWallToggle: document.getElementById("photo-wall-toggle"),
+        photoWallColsInput: document.getElementById("photo-wall-cols"),
+        photoWallWidthInput: document.getElementById("photo-wall-width"),
 
-    const totalParticipantsCount = document.getElementById("total-participants-count");
-    const totalWinnersCount = document.getElementById("total-winners-count");
+        customTitleInput: document.getElementById("custom-title-input"),
+        mainTitle: document.getElementById("main-title"),
+        themePicker: document.getElementById("theme-picker"),
+        exportAuditBtn: document.getElementById("export-audit-btn"),
+        exportPublicAuditBtn: document.getElementById("export-public-audit-btn"),
+        historyExportAuditBtn: document.getElementById("history-export-audit-btn"),
+        exportBtn: document.getElementById("export-btn"),
+        exportCsvBtn: document.getElementById("export-csv-btn"),
+        importInput: document.getElementById("import-json"),
+        createBackupBtn: document.getElementById("create-backup-btn"),
+        refreshBackupsBtn: document.getElementById("refresh-backups-btn"),
+        backupList: document.getElementById("backup-list"),
+        clearWinnersBtn: document.getElementById("clear-winners-btn"),
 
-    // ====== 应用状态 ======
+        scrollContainer: document.getElementById("scroll-container"),
+        machinesContainer: document.getElementById("machines-container"),
+        idlePosterStrip: document.getElementById("idle-poster-strip"),
+        idlePosterImg: document.getElementById("idle-poster-img"),
+        idlePosterPill: document.getElementById("idle-poster-pill"),
+        idlePosterTitle: document.getElementById("idle-poster-title"),
+        idlePosterRule: document.getElementById("idle-poster-rule"),
+        stepFeedbackPill: document.getElementById("step-feedback-pill"),
+        actionBtn: document.getElementById("action-btn"),
+        quickRevealBtn: document.getElementById("quick-reveal-btn"),
+        nextPrizeBtn: document.getElementById("next-prize-btn"),
+
+        winnersList: document.getElementById("winners-list"),
+        historyList: document.getElementById("history-list"),
+        winnersSearchInput: document.getElementById("winners-search"),
+        winnersFilterSelect: document.getElementById("winners-filter"),
+        winnersExportCsvBtn: document.getElementById("winners-export-csv-btn"),
+        printWinnersBtn: document.getElementById("print-winners-btn"),
+        winnersPageCount: document.getElementById("winners-page-count"),
+        historyPageCount: document.getElementById("history-page-count"),
+
+        awardingOverlay: document.getElementById("awarding-overlay"),
+        awardingCard: document.getElementById("awarding-card"),
+        awardingTitle: document.getElementById("awarding-title"),
+        awardingSubbar: document.getElementById("awarding-subbar"),
+        awardingBody: document.getElementById("awarding-body"),
+        awardingCloseIcon: document.getElementById("awarding-close-icon"),
+        awardingFinishBtn: document.getElementById("awarding-finish-btn"),
+
+        handoffModal: document.getElementById("handoff-modal"),
+        handoffChecklist: document.getElementById("handoff-checklist"),
+        handoffCancel: document.getElementById("handoff-cancel"),
+        handoffConfirm: document.getElementById("handoff-confirm")
+    };
+
+    // ====== 统一应用状态 ======
     const state = {
+        mode: "rehearsal", // "rehearsal" | "live"
+        liveLocked: false, // 正式场开启后锁住彩排入口
+        phase: "idle", // "idle" | "spinning" | "awarding"
+        blackout: false,
+        pureStage: false,
+        talkDucked: false,
+        currentPage: 0,
         currentPrizeIndex: 0,
-        participants: [],
+        rosterVersion: "v0",
+        participants: [], // 原始名单，永不破坏性删除
         winners: [],
         history: [],
+        activeRound: null, // 当前锁定/揭晓/领奖中的轮次对象
         isSpinning: false,
+        isContinuousSpinning: false,
+        machines: [],
+
+        // 可持久化设置
         machineCount: 3,
         spinDuration: 5,
-        drawMode: "row-sequence",
+        drawMode: "multi-stagger",
+        activePreset: "standard",
+        showIdlePoster: true,
+        liteMode: false,
         masterSoundEnabled: true,
-        soundEnabled: {
-            spin: true,
-            win: true,
-            lever: true,
-            rebound: true
-        },
-        soundVolume: {
-            spin: 0.6,
-            win: 1,
-            lever: 1,
-            rebound: 0.8
-        },
-        machines: [],
+        synthFallback: true,
+        bgmEnabled: false,
+        bgmVolume: 0.38,
+        soundEnabled: { spin: true, win: true, lever: true, rebound: true },
+        soundVolume: { spin: 0.6, win: 1, lever: 1, rebound: 0.8 },
         photoWallEnabled: false,
         photoWallCols: 3,
         photoWallWidth: 23,
         allowRepeatWinner: false,
+        hotkeyKey: "Space",
+        hotkeyEnabled: true,
+        hotkeyContinuousPress: false,
+        theme: "classic",
+        customTitle: "标定你的幸运",
+
         photoWallUrls: [],
         photoWallResizeTimer: null,
         photoWalls: {
             left: { anim: null, trackEl: null, gridEl: null },
             right: { anim: null, trackEl: null, gridEl: null }
         },
-        photoWallResizeBound: false,
-        isContinuousSpinning: false,
-        hotkeyKey: "Space",
-        hotkeyEnabled: true,
-        hotkeyContinuousPress: false,
-        theme: "classic",
-        customTitle: "标定你的幸运"
+        photoWallResizeBound: false
     };
-    let stepDrawState = null;
-    let stepDrawBusy = false;
 
-    // ====== 工具函数 ======
+    // ====== 基础工具函数 ======
     function clampInt(value, min, max, fallback) {
         const num = Number.parseInt(String(value), 10);
-        if (Number.isNaN(num)) return fallback;
-        return Math.max(min, Math.min(max, num));
+        return Number.isNaN(num) ? fallback : Math.max(min, Math.min(max, num));
     }
 
     function normalizeVolume(value, fallback) {
         const num = Number(value);
-        if (!Number.isFinite(num)) return fallback;
-        return Math.max(0, Math.min(1, num));
+        return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : fallback;
     }
 
     function normalizeHotkeyKey(key) {
         if (!key) return "";
         if (key === " ") return "Space";
-        if (key.length === 1) return key.toUpperCase();
-        return key;
+        return key.length === 1 ? key.toUpperCase() : key;
     }
 
-    function parseBlacklistText(raw) {
+    function normalizeIdTo8(id) {
+        return backend.normalizeIdTo8(id);
+    }
+
+    function parseListText(raw, numeric = false) {
         if (!raw) return [];
         return String(raw)
             .split(/[,，\s]+/)
             .map((s) => s.trim())
             .filter(Boolean)
             .map((s) => {
-                const n = Number(s);
-                return Number.isFinite(n) ? n : s;
+                if (numeric) {
+                    const n = Number(s);
+                    return Number.isFinite(n) ? n : s;
+                }
+                return s;
             });
     }
 
-    function normalizePrizeItem(p, idx) {
-        const id = Number.isFinite(Number(p?.id)) ? Number(p.id) : idx + 1;
-        const name = String(p?.name ?? "").trim();
-        const count = Number.isFinite(Number(p?.count)) ? Math.max(0, Number(p.count)) : 0;
-        const rawDrawCount = Number(p?.drawCount);
-        const drawCount = Number.isFinite(rawDrawCount)
-            ? Math.max(0, Math.min(5, Math.trunc(rawDrawCount)))
-            : 3;
-        const blacklist = Array.isArray(p?.blacklist) ? p.blacklist : [];
-        return { id, name, count, drawCount, blacklist };
-    }
-
-    function getNextPrizeId() {
-        const ids = [
-            ...prizes.map((prize) => prize.id),
-            ...state.history.map((entry) => entry?.prizeId),
-            ...state.winners.map((winner) => winner?.prizeId)
-        ];
-        const maxId = ids.reduce((max, id) => {
-            const value = Number(id);
-            return Number.isFinite(value) && value > max ? value : max;
-        }, 0);
-        return maxId + 1;
+    function makeId(prefix) {
+        return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     }
 
     function randomChar() {
@@ -387,7 +355,7 @@
         if (backend && typeof backend.secureShuffle === "function") {
             return backend.secureShuffle(arr);
         }
-        const copy = [...arr];
+        const copy = arr.slice();
         for (let i = copy.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
             [copy[i], copy[j]] = [copy[j], copy[i]];
@@ -395,966 +363,500 @@
         return copy;
     }
 
-    function normalizeIdTo8(id) {
-        const upper = String(id ?? "").trim().toUpperCase();
-        if (upper.length >= 8) return upper.slice(0, 8);
-        return upper.padStart(8, "0");
+    // ====== 奖项三数账目与资格计算 ======
+    function normalizePrize(p, idx) {
+        const id = Number.isFinite(Number(p?.id)) ? Number(p.id) : idx + 1;
+        const name = String(p?.name ?? "").trim();
+        const rawTotal = Number(p?.totalCount);
+        const rawCount = Number(p?.count);
+        const rawIssued = Number(p?.issuedCount);
+        const totalCount = Number.isFinite(rawTotal) ? Math.max(0, Math.trunc(rawTotal)) : Math.max(0, Math.trunc(Number.isFinite(rawCount) ? rawCount : 0));
+        const issuedCount = Number.isFinite(rawIssued) ? Math.max(0, Math.trunc(rawIssued)) : 0;
+        const count = Math.max(0, totalCount - issuedCount);
+        const drawCount = clampInt(p?.drawCount, 1, 5, 3);
+        const preset = ["warmup", "standard", "finale"].includes(p?.preset) ? p.preset : (p?.isGrand ? "finale" : "standard");
+        const isGrand = !!p?.isGrand || name.includes("特等奖");
+        const posterUrl = String(p?.posterUrl ?? "").trim();
+        const excludedGroups = Array.isArray(p?.excludedGroups)
+            ? p.excludedGroups
+            : Array.isArray(p?.blacklist) ? p.blacklist : [];
+        const excludedIds = Array.isArray(p?.excludedIds) ? p.excludedIds.map(String) : [];
+        return {
+            id,
+            name,
+            totalCount,
+            issuedCount,
+            count,
+            drawCount,
+            preset,
+            isGrand,
+            posterUrl,
+            excludedGroups,
+            excludedIds,
+            blacklist: excludedGroups
+        };
     }
 
-    function makeHistoryId(prefix) {
-        return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    function reconcilePrizeAccounting() {
+        if (backend && typeof backend.reconcilePrizes === "function") {
+            const res = backend.reconcilePrizes(prizes, state.winners);
+            if (Array.isArray(res?.prizes) && res.prizes.length > 0) {
+                prizes = res.prizes.map(normalizePrize);
+            }
+            return;
+        }
+        const byId = {};
+        const byName = {};
+        state.winners.forEach((w) => {
+            if (w.prizeId != null) byId[w.prizeId] = (byId[w.prizeId] || 0) + 1;
+            if (w.prizeName) byName[w.prizeName] = (byName[w.prizeName] || 0) + 1;
+        });
+        prizes = prizes.map((p, idx) => {
+            const norm = normalizePrize(p, idx);
+            const issued = byId[norm.id] ?? byName[norm.name] ?? 0;
+            const total = Math.max(norm.totalCount, issued);
+            return { ...norm, totalCount: total, issuedCount: issued, count: Math.max(0, total - issued) };
+        });
     }
 
-    // ====== 主题与标题应用 ======
-    function applyTheme(themeName) {
-        const allowed = ["classic", "obsidian", "cyber"];
-        const next = allowed.includes(themeName) ? themeName : "classic";
-        state.theme = next;
-        document.documentElement.setAttribute("data-theme", next);
-        if (themePickerEl) {
-            themePickerEl.querySelectorAll(".theme-swatch").forEach((btn) => {
-                btn.classList.toggle("is-active", btn.dataset.themeValue === next);
+    function getEligibility(prize) {
+        if (!prize) return { pool: [], excludedByGroup: 0, excludedById: 0, excludedByWon: 0 };
+        if (backend && typeof backend.computeEligiblePool === "function") {
+            return backend.computeEligiblePool(state.participants, prize, state.winners, state.allowRepeatWinner, live.book?.rounds);
+        }
+        const groupSet = new Set((prize.excludedGroups || []).map(String));
+        const idSet = new Set((prize.excludedIds || []).map(String));
+        const wonSet = new Set(state.winners.map((w) => String(w?.winner?.id ?? "")));
+        let excludedByGroup = 0;
+        let excludedById = 0;
+        let excludedByWon = 0;
+        const pool = state.participants.filter((p) => {
+            const pid = String(p.id);
+            if (!state.allowRepeatWinner && wonSet.has(pid)) { excludedByWon++; return false; }
+            if (idSet.has(pid)) { excludedById++; return false; }
+            if (groupSet.has(String(p.group ?? 0))) { excludedByGroup++; return false; }
+            return true;
+        });
+        return { pool, excludedByGroup, excludedById, excludedByWon };
+    }
+
+    function buildPublicRuleSummary(prize, elig) {
+        if (!prize) return "";
+        const parts = [`总池 ${state.participants.length} 人`, `有效 ${elig.pool.length} 人`];
+        if (!state.allowRepeatWinner) parts.push("不可重复中奖");
+        if (prize.excludedGroups?.length) parts.push(`排除分组(${prize.excludedGroups.join("/")})`);
+        if (prize.excludedIds?.length) parts.push(`排除指定 ${prize.excludedIds.length} 人`);
+        return parts.join(" · ");
+    }
+
+    function formatDisplay(winner, peerWinners = []) {
+        if (backend && typeof backend.formatWinnerDisplay === "function") {
+            return backend.formatWinnerDisplay(winner, state.participants.length ? state.participants : peerWinners);
+        }
+        const name = String(winner?.name ?? "");
+        const idStr = String(winner?.id ?? "");
+        const idMasked = idStr.length > 4 ? `${"*".repeat(Math.max(2, idStr.length - 4))}${idStr.slice(-4)}` : idStr;
+        const sameNameCount = peerWinners.filter((p) => p?.name === name).length;
+        const dept = String(winner?.department ?? "").trim();
+        let subtitle = dept || idMasked;
+        if (sameNameCount > 1 && dept) subtitle = `${dept} · ${idMasked}`;
+        return { name, subtitle, idMasked };
+    }
+
+    // ====== 持久化（彩排与正式场独立分桶 + 服务端双写） ======
+    function getBundleKey() {
+        return state.mode === "live" ? STORAGE_KEY_LIVE : STORAGE_KEY_REHEARSAL;
+    }
+
+    function buildSettingsSnapshot() {
+        return {
+            machineCount: state.machineCount,
+            spinDuration: state.spinDuration,
+            drawMode: state.drawMode,
+            activePreset: state.activePreset,
+            showIdlePoster: !!state.showIdlePoster,
+            liteMode: !!state.liteMode,
+            masterSoundEnabled: !!state.masterSoundEnabled,
+            synthFallback: !!state.synthFallback,
+            bgmEnabled: !!state.bgmEnabled,
+            bgmVolume: state.bgmVolume,
+            soundEnabled: state.soundEnabled,
+            soundVolume: state.soundVolume,
+            photoWallEnabled: !!state.photoWallEnabled,
+            photoWallCols: state.photoWallCols,
+            photoWallWidth: state.photoWallWidth,
+            allowRepeatWinner: !!state.allowRepeatWinner,
+            hotkeyKey: state.hotkeyKey,
+            hotkeyEnabled: !!state.hotkeyEnabled,
+            hotkeyContinuousPress: !!state.hotkeyContinuousPress,
+            theme: state.theme,
+            customTitle: state.customTitle
+        };
+    }
+
+    function buildFullSnapshot() {
+        return {
+            schemaVersion: 5, rosterLabel, invalidRoster, restoredLegacy,
+            currentPrizeId:getCurrentPrize()?.id,
+            timestamp: Date.now(),
+            mode: state.mode,
+            liveLocked: state.liveLocked,
+            rosterVersion: state.rosterVersion,
+            prizes,
+            participants: state.participants,
+            winners: state.winners,
+            history: state.history,
+            activeRound: state.activeRound,
+            settings: buildSettingsSnapshot()
+        };
+    }
+
+    function saveCurrentBundle() {
+        if (state.mode === "live") return;
+        try {
+            localStorage.setItem(STORAGE_KEY_META, JSON.stringify({
+                mode: state.mode,
+                liveLocked: state.liveLocked
+            }));
+            localStorage.setItem(getBundleKey(), JSON.stringify(buildFullSnapshot()));
+        } catch (e) {
+            console.error("本地保存失败", e);
+        }
+        if (state.mode === "rehearsal" && backendOnline && backend?.scheduleStateSync) {
+            const snapshot = buildFullSnapshot();
+            backend.scheduleStateSync(() => snapshot, 450);
+        }
+    }
+
+    function saveSettings(silent = false) {
+        try {
+            localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(buildSettingsSnapshot()));
+            if (state.mode === "rehearsal" && backendOnline && backend?.scheduleStateSync) {
+                const snapshot = buildFullSnapshot();
+                backend.scheduleStateSync(() => snapshot, 450);
+            }
+            if (!silent) showToast("✓ 设置已保存", "success", 1200);
+        } catch {}
+    }
+
+    function loadLocalBundle() {
+        // Formal sessions always come from the server, never a stale browser copy.
+        try {
+            const savedSettings = JSON.parse(localStorage.getItem(STORAGE_KEY_SETTINGS) || "null");
+            if (savedSettings) applySettingsObject(savedSettings);
+        } catch {}
+
+        try {
+            const bundle = JSON.parse(localStorage.getItem(getBundleKey()) || "null");
+            if (bundle) {
+                if (bundle.rosterVersion) state.rosterVersion = bundle.rosterVersion;
+                if (Array.isArray(bundle.participants)) state.participants = bundle.participants;
+                if (Array.isArray(bundle.winners)) state.winners = bundle.winners;
+                if (Array.isArray(bundle.history)) state.history = bundle.history;
+                if (Array.isArray(bundle.prizes)) {
+                    prizes = bundle.prizes.map(normalizePrize);
+                }
+                rosterLabel = bundle.rosterLabel || bundle.rosterVersion || "";
+                restoredLegacy = !!bundle.restoredLegacy;
+                invalidRoster = !!bundle.invalidRoster;
+                state.currentPrizeIndex = Math.max(0, prizes.findIndex(p=>p.id===(bundle.activeRound?.prizeId ?? bundle.currentPrizeId)));
+                if (bundle.activeRound) state.activeRound = bundle.activeRound;
+            }
+        } catch {}
+    }
+
+    function applySettingsObject(s) {
+        if (!s || typeof s !== "object") return;
+        if (Number.isFinite(s.machineCount)) state.machineCount = clampInt(s.machineCount, 1, 5, 3);
+        if (Number.isFinite(s.spinDuration)) state.spinDuration = clampInt(s.spinDuration, 2, 20, 5);
+        if (["row-sequence", "multi-stagger", "all-sync"].includes(s.drawMode)) state.drawMode = s.drawMode;
+        if (PROGRAM_PRESETS[s.activePreset]) state.activePreset = s.activePreset;
+        if (typeof s.showIdlePoster === "boolean") state.showIdlePoster = s.showIdlePoster;
+        if (typeof s.liteMode === "boolean") state.liteMode = s.liteMode;
+        if (typeof s.masterSoundEnabled === "boolean") state.masterSoundEnabled = s.masterSoundEnabled;
+        if (typeof s.synthFallback === "boolean") state.synthFallback = s.synthFallback;
+        if (typeof s.bgmEnabled === "boolean") state.bgmEnabled = s.bgmEnabled;
+        if (Number.isFinite(s.bgmVolume)) state.bgmVolume = normalizeVolume(s.bgmVolume, 0.38);
+        if (s.soundEnabled) Object.assign(state.soundEnabled, s.soundEnabled);
+        if (s.soundVolume) {
+            ["spin", "win", "lever", "rebound"].forEach((k) => {
+                state.soundVolume[k] = normalizeVolume(s.soundVolume[k], state.soundVolume[k]);
             });
         }
+        if (typeof s.photoWallEnabled === "boolean") state.photoWallEnabled = s.photoWallEnabled;
+        if (Number.isFinite(s.photoWallCols)) state.photoWallCols = clampInt(s.photoWallCols, 1, 9, 3);
+        if (Number.isFinite(s.photoWallWidth)) state.photoWallWidth = clampInt(s.photoWallWidth, 10, 50, 23);
+        if (typeof s.allowRepeatWinner === "boolean") state.allowRepeatWinner = s.allowRepeatWinner;
+        if (typeof s.hotkeyKey === "string") state.hotkeyKey = s.hotkeyKey;
+        if (typeof s.hotkeyEnabled === "boolean") state.hotkeyEnabled = s.hotkeyEnabled;
+        if (typeof s.hotkeyContinuousPress === "boolean") state.hotkeyContinuousPress = s.hotkeyContinuousPress;
+        if (typeof s.theme === "string") applyTheme(s.theme);
+        if (typeof s.customTitle === "string") applyCustomTitle(s.customTitle);
+    }
+
+    // ====== 双屏只读投影广播（BroadcastChannel + /api/stage） ======
+    function buildStagePayload(stepHint = "") {
+        stageSeq += 1;
+        const prize = getCurrentPrize();
+        const elig = getEligibility(prize);
+        const seats = (state.activeRound?.seats || []).map((seat) => {
+            const peerWinners = state.participants;
+            const disp = formatDisplay(seat.winner, peerWinners);
+            return {
+                seatIndex: seat.seatIndex,
+                displayName: disp.name,
+                subtitle: disp.subtitle,
+                idMasked: disp.idMasked,
+                code: seat.winner.reelCode || normalizeIdTo8(seat.winner.id)
+            };
+        });
+        return {
+            seq: stageSeq, session:live.book?.session, rev:live.book?.rev,
+            cue:director?.cue || "", photo:state.photo, pace:state.spinDuration,
+            finale:!!state.finale,
+            phase: state.blackout ? "blackout" : state.phase,
+            blackout: state.blackout,
+            mode: state.mode,
+            theme: state.theme,
+            customTitle: state.customTitle,
+            liteMode: state.liteMode,
+            machineCount: state.machineCount,
+            drawMode: state.drawMode,
+            stepHint,
+            publicRuleSummary: live.book?.sealed && !state.activeRound ? "按资格优先封存 · 正在按节目顺序揭晓" : state.activeRound ? "本轮有效 "+state.activeRound.validPoolCount+" 人 · "+state.activeRound.ruleSummary : buildPublicRuleSummary(prize, elig),
+            currentPrize: prize ? {
+                id: prize.id,
+                name: prize.name,
+                count: prize.count,
+                totalCount: prize.totalCount,
+                drawCount: prize.drawCount,
+                isGrand: prize.isGrand,
+                posterUrl: prize.posterUrl
+            } : null,
+            stats: {
+                prizeLeft: prize?.count ?? 0,
+                sealed:!!live.book?.sealed,
+                validPool:live.book?.sealed ? undefined : elig.pool.length,
+                totalCount: state.participants.length
+            },
+            seats: state.phase === "awarding" ? seats : [],
+            targets: state.phase === "spinning" ? seats.map(s=>s.code) : []
+        };
+    }
+
+    function broadcastStage(stepHint = "") {
+        if (!initialized || live.blocked || liveError) return;
+        const payload = {...buildStagePayload(stepHint), ...director?.replay};
+        if (stageChannel && !backendOnline && !live.book) {
+            try {
+                stageChannel.postMessage({ type: "stage-update", payload });
+            } catch {}
+        }
+        if (backendOnline && backend?.pushStageState) {
+            backend.pushStageState({...payload,control:live.control}).then(reply=>{
+                if (reply?.ok) stageChannel?.postMessage({type:"stage-update",payload:{...payload,seq:reply.seq}});
+            }).catch(() => {});
+        }
+    }
+
+    if (stageChannel) {
+        stageChannel.onmessage = (evt) => {
+            if (evt.data?.type === "stage-hello") {
+                broadcastStage();
+            }
+        };
+    }
+
+    // ====== UI 同步函数 ======
+    function applyTheme(themeName) {
+        const next = ["classic", "obsidian", "cyber", "drive", "race", "ivory"].includes(themeName) ? themeName : "classic";
+        state.theme = next;
+        document.documentElement.setAttribute("data-theme", next);
+        els.themePicker?.querySelectorAll(".theme-swatch").forEach((btn) => {
+            btn.classList.toggle("is-active", btn.dataset.themeValue === next);
+        });
     }
 
     function applyCustomTitle(title) {
         const clean = String(title || "").trim() || "标定你的幸运";
         state.customTitle = clean;
-        if (mainTitleEl) mainTitleEl.textContent = `🎉 ${clean} 🎉`;
-        if (customTitleInput && customTitleInput.value !== clean) {
-            customTitleInput.value = clean;
-        }
-        document.title = `${clean} · 年会抽奖系统`;
+        if (els.mainTitle) els.mainTitle.textContent = `🎉 ${clean} 🎉`;
+        if (els.blackoutTitle) els.blackoutTitle.textContent = clean;
+        if (els.customTitleInput && els.customTitleInput.value !== clean) els.customTitleInput.value = clean;
+        document.title = `${clean} · 年会抽奖系统 v5.0`;
     }
 
-    function syncVolumeLabels() {
-        const map = [
-            ["sound-lever-pct", state.soundVolume.lever],
-            ["sound-spin-pct", state.soundVolume.spin],
-            ["sound-rebound-pct", state.soundVolume.rebound],
-            ["sound-win-pct", state.soundVolume.win]
-        ];
-        map.forEach(([id, val]) => {
+    function applyLiteMode(enabled) {
+        state.liteMode = !!enabled;
+        document.body.classList.toggle("lite-mode", state.liteMode);
+        if (els.liteModeToggle) els.liteModeToggle.checked = state.liteMode;
+        if (state.liteMode) stopPhotoWalls();
+        else if (state.photoWallEnabled) setupPhotoWalls();
+    }
+
+    function syncAudioConfig() {
+        if (!audio) return;
+        audio.updateConfig({
+            masterEnabled: state.masterSoundEnabled,
+            synthFallback: state.synthFallback,
+            bgmEnabled: state.bgmEnabled,
+            bgmVolume: state.bgmVolume,
+            enabled: state.soundEnabled,
+            volume: state.soundVolume
+        });
+        if (els.soundMasterToggle) els.soundMasterToggle.checked = state.masterSoundEnabled;
+        if (els.synthFallbackToggle) els.synthFallbackToggle.checked = state.synthFallback;
+        if (els.soundChannels) els.soundChannels.classList.toggle("is-muted", !state.masterSoundEnabled);
+        if (els.bgmToggle) els.bgmToggle.checked = state.bgmEnabled;
+        if (els.bgmVolume) els.bgmVolume.value = String(state.bgmVolume);
+        if (els.bgmVolPct) els.bgmVolPct.textContent = `${Math.round(state.bgmVolume * 100)}%`;
+
+        [["sound-lever-pct", state.soundVolume.lever], ["sound-spin-pct", state.soundVolume.spin],
+         ["sound-rebound-pct", state.soundVolume.rebound], ["sound-win-pct", state.soundVolume.win]
+        ].forEach(([id, v]) => {
             const el = document.getElementById(id);
-            if (el) el.textContent = `${Math.round((val ?? 1) * 100)}%`;
+            if (el) el.textContent = `${Math.round((v ?? 1) * 100)}%`;
         });
     }
 
-    function applySoundVolumes() {
-        audioController.spin.volume = state.soundVolume.spin;
-        audioController.win.volume = state.soundVolume.win;
-        audioController.lever.volume = state.soundVolume.lever;
-        audioController.rebound.volume = state.soundVolume.rebound;
-        syncVolumeLabels();
-    }
-
-    function syncSoundMasterUI() {
-        if (soundMasterToggle) soundMasterToggle.checked = !!state.masterSoundEnabled;
-        if (soundChannelsEl) soundChannelsEl.classList.toggle("is-muted", !state.masterSoundEnabled);
-    }
-
-    // ====== 状态构建与双写持久化（LocalStorage + 服务端 /api/state） ======
-    function buildFullSnapshot() {
-        return {
-            timestamp: Date.now(),
-            prizes,
-            winners: state.winners,
-            history: state.history,
-            participants: state.participants,
-            settings: {
-                machineCount: state.machineCount,
-                spinDuration: state.spinDuration,
-                drawMode: state.drawMode,
-                masterSoundEnabled: !!state.masterSoundEnabled,
-                soundEnabled: state.soundEnabled,
-                soundVolume: state.soundVolume,
-                photoWallEnabled: !!state.photoWallEnabled,
-                photoWallCols: state.photoWallCols,
-                photoWallWidth: state.photoWallWidth,
-                allowRepeatWinner: !!state.allowRepeatWinner,
-                hotkeyKey: state.hotkeyKey,
-                hotkeyEnabled: !!state.hotkeyEnabled,
-                hotkeyContinuousPress: !!state.hotkeyContinuousPress,
-                theme: state.theme,
-                customTitle: state.customTitle
-            }
-        };
-    }
-
-    function triggerServerSync() {
-        if (!backendOnline || !backend || typeof backend.scheduleStateSync !== "function") return;
-        backend.scheduleStateSync(() => buildFullSnapshot(), 500);
-    }
-
-    function saveSettings(silent = false) {
-        try {
-            localStorage.setItem(
-                STORAGE_KEY_SETTINGS,
-                JSON.stringify(buildFullSnapshot().settings)
-            );
-            triggerServerSync();
-            if (!silent) showToast("✓ 设置已保存", "success", 1300);
-        } catch {}
-    }
-
-    function saveState() {
-        try {
-            localStorage.setItem(STORAGE_KEY_PRIZES, JSON.stringify(prizes));
-            triggerServerSync();
-        } catch (e) {
-            console.error("保存奖项状态失败", e);
+    function syncModeUI() {
+        const isLive = state.mode === "live";
+        if (els.rehearsalBanner) {
+            if (isLive) els.rehearsalBanner.setAttribute("hidden", "");
+            else els.rehearsalBanner.removeAttribute("hidden");
         }
-    }
-
-    function saveParticipants() {
-        try {
-            localStorage.setItem(STORAGE_KEY_PARTICIPANTS, JSON.stringify(state.participants));
-            triggerServerSync();
-        } catch (e) {
-            console.error("保存参与名单失败", e);
+        if (els.modeStatusBadge) {
+            els.modeStatusBadge.textContent = isLive ? "正式场" : "彩排模式";
+            els.modeStatusBadge.classList.toggle("is-live", isLive);
+            els.modeStatusBadge.classList.toggle("is-rehearsal", !isLive);
         }
-    }
-
-    function saveWinners() {
-        try {
-            localStorage.setItem(STORAGE_KEY_WINNERS, JSON.stringify(state.winners));
-            triggerServerSync();
-        } catch (e) {
-            console.error("保存中奖名单失败", e);
+        if (els.sidebarHandoffBtn) {
+            els.sidebarHandoffBtn.disabled = isLive && state.liveLocked;
+            els.sidebarHandoffBtn.textContent = isLive ? "✓ 正式场已开启（彩排已锁定）" : "🚀 核对并开启正式场";
         }
-    }
-
-    function saveHistory() {
-        try {
-            localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(state.history));
-            triggerServerSync();
-        } catch (e) {
-            console.error("保存历史记录失败", e);
+        if (els.resetRehearsalBtn) {
+            els.resetRehearsalBtn.hidden = isLive;
         }
-    }
-
-    function applySettingsObject(parsed) {
-        if (!parsed || typeof parsed !== "object") return;
-        if (Number.isFinite(parsed.machineCount)) state.machineCount = clampInt(parsed.machineCount, 1, 5, 3);
-        if (Number.isFinite(parsed.spinDuration)) state.spinDuration = clampInt(parsed.spinDuration, 2, 20, 5);
-        if (typeof parsed.photoWallEnabled === "boolean") state.photoWallEnabled = parsed.photoWallEnabled;
-        if (Number.isFinite(parsed.photoWallCols)) state.photoWallCols = clampInt(parsed.photoWallCols, 1, 9, 3);
-        if (Number.isFinite(parsed.photoWallWidth)) state.photoWallWidth = clampInt(parsed.photoWallWidth, 10, 50, 23);
-        if (typeof parsed.allowRepeatWinner === "boolean") state.allowRepeatWinner = parsed.allowRepeatWinner;
-        if (typeof parsed.drawMode === "string" && ["row-sequence", "multi-stagger", "all-sync"].includes(parsed.drawMode)) {
-            state.drawMode = parsed.drawMode;
+        if (els.modeDetailHint) {
+            els.modeDetailHint.textContent = isLive
+                ? "正式场运行中：彩排入口已锁定，每轮抽奖结果均先落盘再揭晓并写入审计日志。"
+                : "当前处于彩排模式，试抽数据与正式场完全隔离。核对无误后点击下方按钮开启正式场。";
         }
-        if (typeof parsed.hotkeyKey === "string") state.hotkeyKey = parsed.hotkeyKey;
-        if (typeof parsed.hotkeyEnabled === "boolean") state.hotkeyEnabled = parsed.hotkeyEnabled;
-        if (typeof parsed.hotkeyContinuousPress === "boolean") state.hotkeyContinuousPress = parsed.hotkeyContinuousPress;
-        if (typeof parsed.masterSoundEnabled === "boolean") state.masterSoundEnabled = parsed.masterSoundEnabled;
-        if (parsed.soundEnabled) {
-            ["spin", "win", "lever", "rebound"].forEach((k) => {
-                if (typeof parsed.soundEnabled[k] === "boolean") state.soundEnabled[k] = parsed.soundEnabled[k];
-            });
-        }
-        if (parsed.soundVolume) {
-            ["spin", "win", "lever", "rebound"].forEach((k) => {
-                state.soundVolume[k] = normalizeVolume(parsed.soundVolume[k], state.soundVolume[k]);
-            });
-        }
-        if (typeof parsed.theme === "string") applyTheme(parsed.theme);
-        if (typeof parsed.customTitle === "string") applyCustomTitle(parsed.customTitle);
     }
 
     function syncControlsFromState() {
-        if (machineCountInput) machineCountInput.value = String(state.machineCount);
-        if (spinDurationInput) spinDurationInput.value = String(state.spinDuration);
-        if (drawModeSelect) drawModeSelect.value = state.drawMode;
-        if (allowRepeatWinnerToggle) allowRepeatWinnerToggle.checked = !!state.allowRepeatWinner;
-        if (hotkeyInput) hotkeyInput.value = state.hotkeyKey || "";
-        if (hotkeyEnabledToggle) hotkeyEnabledToggle.checked = !!state.hotkeyEnabled;
-        if (continuousPressToggle) continuousPressToggle.checked = !!state.hotkeyContinuousPress;
-        if (photoWallToggle) photoWallToggle.checked = !!state.photoWallEnabled;
-        if (photoWallColsInput) photoWallColsInput.value = String(state.photoWallCols);
-        if (photoWallWidthInput) photoWallWidthInput.value = String(state.photoWallWidth);
-        if (soundLeverToggle) soundLeverToggle.checked = !!state.soundEnabled.lever;
-        if (soundSpinToggle) soundSpinToggle.checked = !!state.soundEnabled.spin;
-        if (soundWinToggle) soundWinToggle.checked = !!state.soundEnabled.win;
-        if (soundReboundToggle) soundReboundToggle.checked = !!state.soundEnabled.rebound;
-        if (soundLeverVolumeInput) soundLeverVolumeInput.value = String(state.soundVolume.lever);
-        if (soundSpinVolumeInput) soundSpinVolumeInput.value = String(state.soundVolume.spin);
-        if (soundWinVolumeInput) soundWinVolumeInput.value = String(state.soundVolume.win);
-        if (soundReboundVolumeInput) soundReboundVolumeInput.value = String(state.soundVolume.rebound);
-        syncSoundMasterUI();
-        applySoundVolumes();
+        if (els.machineCountInput) els.machineCountInput.value = String(state.machineCount);
+        if (els.spinDurationInput) els.spinDurationInput.value = String(state.spinDuration);
+        if (els.drawModeSelect) els.drawModeSelect.value = state.drawMode;
+        if (els.showIdlePosterToggle) els.showIdlePosterToggle.checked = !!state.showIdlePoster;
+        if (els.allowRepeatToggle) els.allowRepeatToggle.checked = !!state.allowRepeatWinner;
+        if (els.hotkeyInput) els.hotkeyInput.value = state.hotkeyKey || "";
+        if (els.hotkeyEnabledToggle) els.hotkeyEnabledToggle.checked = !!state.hotkeyEnabled;
+        if (els.continuousPressToggle) els.continuousPressToggle.checked = !!state.hotkeyContinuousPress;
+        if (els.photoWallToggle) els.photoWallToggle.checked = !!state.photoWallEnabled;
+        if (els.photoWallColsInput) els.photoWallColsInput.value = String(state.photoWallCols);
+        if (els.photoWallWidthInput) els.photoWallWidthInput.value = String(state.photoWallWidth);
+        if (els.soundLeverToggle) els.soundLeverToggle.checked = !!state.soundEnabled.lever;
+        if (els.soundSpinToggle) els.soundSpinToggle.checked = !!state.soundEnabled.spin;
+        if (els.soundReboundToggle) els.soundReboundToggle.checked = !!state.soundEnabled.rebound;
+        if (els.soundWinToggle) els.soundWinToggle.checked = !!state.soundEnabled.win;
+        if (els.soundLeverVolume) els.soundLeverVolume.value = String(state.soundVolume.lever);
+        if (els.soundSpinVolume) els.soundSpinVolume.value = String(state.soundVolume.spin);
+        if (els.soundReboundVolume) els.soundReboundVolume.value = String(state.soundVolume.rebound);
+        if (els.soundWinVolume) els.soundWinVolume.value = String(state.soundVolume.win);
+
+        els.presetCards?.querySelectorAll(".preset-card").forEach((card) => {
+            card.classList.toggle("is-active", card.dataset.preset === state.activePreset);
+        });
+
         applyTheme(state.theme);
         applyCustomTitle(state.customTitle);
+        applyLiteMode(state.liteMode);
+        syncAudioConfig();
+        syncModeUI();
     }
 
-    function loadLocalData() {
-        try {
-            const savedSettings = localStorage.getItem(STORAGE_KEY_SETTINGS);
-            if (savedSettings) applySettingsObject(JSON.parse(savedSettings));
-        } catch {}
-        try {
-            const savedParticipants = localStorage.getItem(STORAGE_KEY_PARTICIPANTS);
-            if (savedParticipants) {
-                const arr = JSON.parse(savedParticipants);
-                if (Array.isArray(arr)) state.participants = arr;
-            }
-        } catch {}
-        try {
-            const savedWinners = localStorage.getItem(STORAGE_KEY_WINNERS);
-            if (savedWinners) {
-                const arr = JSON.parse(savedWinners);
-                if (Array.isArray(arr)) state.winners = arr;
-            }
-        } catch {}
-        try {
-            const savedHistory = localStorage.getItem(STORAGE_KEY_HISTORY);
-            if (savedHistory) {
-                const arr = JSON.parse(savedHistory);
-                if (Array.isArray(arr)) state.history = arr;
-            }
-        } catch {}
+    function applyProgramPreset(presetKey, silent = false) {
+        const preset = PROGRAM_PRESETS[presetKey];
+        if (!preset) return;
+        state.activePreset = presetKey;
+        state.spinDuration = preset.spinDuration;
+        state.drawMode = preset.drawMode;
+        if (els.spinDurationInput) els.spinDurationInput.value = String(state.spinDuration);
+        if (els.drawModeSelect) els.drawModeSelect.value = state.drawMode;
+        els.presetCards?.querySelectorAll(".preset-card").forEach((c) => {
+            c.classList.toggle("is-active", c.dataset.preset === presetKey);
+        });
+        saveSettings(silent);
     }
 
-    function readStoredPrizes(key) {
-        try {
-            const savedPrizes = JSON.parse(localStorage.getItem(key));
-            if (Array.isArray(savedPrizes)) return savedPrizes.map(normalizePrizeItem).filter((p) => p.name);
-        } catch {}
-        return null;
+    // ====== 奖项与状态更新 ======
+    function getCurrentPrize() {
+        return prizes[state.currentPrizeIndex];
     }
 
-    // ====== 顶部状态条 ======
-    function updateDrawStats() {
-        const prize = getCurrentPrize();
-        const cur = document.getElementById("stat-current-prize");
-        const left = document.getElementById("stat-prize-left");
-        const pool = document.getElementById("stat-pool-count");
-        const total = document.getElementById("stat-total-count");
-        if (cur) {
-            cur.textContent = prize?.name || "—";
-            cur.title = prize?.name || "";
+    function findNextAvailablePrizeIndex(fromIndex) {
+        const order=director?.order ?? prizes.map(p=>p.id);
+        const start=order.indexOf(prizes[fromIndex]?.id);
+        for (let step=1; step<order.length; step++) {
+            const i=prizes.findIndex(p=>p.id===order[(start+step)%order.length]);
+            if (prizes[i] && prizes[i].count > 0) return i;
         }
-        if (left) left.textContent = String(prize?.count ?? 0);
-        if (pool) pool.textContent = String(getValidParticipants(prize).length);
-        if (total) {
-            let t = state.participants.length;
-            if (!state.allowRepeatWinner) {
-                const uniqueIds = new Set([
-                    ...state.participants.map((p) => String(p.id)),
-                    ...state.winners.map((w) => String(w?.winner?.id ?? ""))
-                ]);
-                uniqueIds.delete("");
-                t = uniqueIds.size;
-            }
-            total.textContent = String(t);
+        return -1;
+    }
+
+    function applyPrizeSettings(prize) {
+        if (!prize) return;
+        if (prize.preset && PROGRAM_PRESETS[prize.preset]) {
+            applyProgramPreset(prize.preset, true);
+        }
+        const nextCount = clampInt(prize.drawCount, 1, 5, state.machineCount);
+        if (nextCount !== state.machineCount) {
+            state.machineCount = nextCount;
+            if (els.machineCountInput) els.machineCountInput.value = String(nextCount);
+            if (!state.isSpinning) renderMachines(nextCount);
         }
     }
 
-    // ====== 首次引导 ======
-    function setupOnboarding() {
-        const overlay = document.getElementById("onboarding-overlay");
-        const startBtn = document.getElementById("onboarding-start");
-        const sampleBtn = document.getElementById("onboarding-sample");
-        const dismissCb = document.getElementById("onboarding-dismiss");
-        if (!overlay) return;
-
-        const dismissed = localStorage.getItem(ONBOARDING_KEY) === "1";
-        if (!dismissed && state.participants.length === 0) {
-            overlay.removeAttribute("hidden");
-        }
-
-        function close(dismissChecked) {
-            overlay.setAttribute("hidden", "");
-            if (dismissChecked) localStorage.setItem(ONBOARDING_KEY, "1");
-        }
-
-        startBtn?.addEventListener("click", () => {
-            close(dismissCb?.checked);
-            openSidebar("data");
-        });
-        sampleBtn?.addEventListener("click", () => {
-            loadSampleParticipants();
-            close(dismissCb?.checked);
-        });
-        overlay.addEventListener("click", (e) => {
-            if (e.target === overlay) close(dismissCb?.checked);
-        });
-    }
-
-    function setupAbout() {
-        const aboutBtn = document.getElementById("about-btn");
-        const modalEl = document.getElementById("about-modal");
-        const closeBtn = modalEl?.querySelector(".about-close");
-        if (!aboutBtn || !modalEl) return;
-        aboutBtn.addEventListener("click", () => modalEl.removeAttribute("hidden"));
-        closeBtn?.addEventListener("click", () => modalEl.setAttribute("hidden", ""));
-        modalEl.addEventListener("click", (e) => {
-            if (e.target === modalEl) modalEl.setAttribute("hidden", "");
-        });
-    }
-
-    // ====== 历史记录 ======
-    function formatHistoryTime(timestamp) {
-        const date = new Date(timestamp);
-        if (!Number.isFinite(date.getTime())) return "-";
-        return date.toLocaleString("zh-CN", { hour12: false });
-    }
-
-    function formatHistoryWinners(winners) {
-        if (!Array.isArray(winners) || winners.length === 0) return "无中奖信息";
-        return winners.map((w) => `${w.name}（${w.id}）`).join("、");
-    }
-
-    function renderHistoryUI() {
-        if (!historyList) return;
-        historyList.innerHTML = "";
-        const entries = Array.isArray(state.history) ? [...state.history] : [];
-        if (historyPageCountEl) historyPageCountEl.textContent = `${entries.length} 条`;
-
-        if (entries.length === 0) {
-            const empty = document.createElement("div");
-            empty.className = "empty-state";
-            empty.innerHTML = `
-                <div class="empty-state-icon">📋</div>
-                <div class="empty-state-title">还没有抽奖记录</div>
-                <div class="empty-state-desc">完成第一次抽奖后，每轮记录与撤销操作都会展示在这里</div>
-            `;
-            historyList.appendChild(empty);
+    function switchToPrizeIndex(index) {
+        if (locked() || live.blocked) {
+            els.prizeSelector.value = String(state.currentPrizeIndex);
+            showToast("当前轮次尚未结束，奖项已锁定", "warning");
             return;
         }
-
-        entries.sort((a, b) => (b?.timestamp || 0) - (a?.timestamp || 0));
-        entries.forEach((entry) => {
-            const item = document.createElement("div");
-            item.className = "history-item";
-
-            const header = document.createElement("div");
-            header.className = "history-header";
-
-            const meta = document.createElement("div");
-            meta.className = "history-meta";
-
-            const timeEl = document.createElement("div");
-            timeEl.className = "history-time";
-            timeEl.textContent = formatHistoryTime(entry?.timestamp);
-
-            const titleEl = document.createElement("div");
-            titleEl.className = "history-title";
-            const count = Number.isFinite(entry?.winnerCount) ? entry.winnerCount : (entry?.winners?.length || 0);
-            const type = entry?.type || "draw";
-            const actionLabel = type === "undo" ? "撤销" : type === "remove" ? "移除" : "抽奖";
-            const pill = document.createElement("span");
-            pill.className = `history-type-pill history-type-${type}`;
-            pill.textContent = actionLabel;
-            titleEl.appendChild(pill);
-
-            const textSpan = document.createElement("span");
-            textSpan.textContent = `${entry?.prizeName || "未知奖项"} · ${count} 人`;
-            titleEl.appendChild(textSpan);
-
-            meta.appendChild(timeEl);
-            meta.appendChild(titleEl);
-
-            const actions = document.createElement("div");
-            actions.className = "history-actions";
-            if (type === "draw") {
-                const btn = document.createElement("button");
-                btn.className = "history-undo-btn";
-                btn.textContent = entry.undone ? "已撤销" : "撤销本轮";
-                btn.dataset.id = entry.id;
-                btn.disabled = !!entry.undone;
-                actions.appendChild(btn);
-            } else {
-                const status = document.createElement("div");
-                status.className = "history-status";
-                status.textContent = type === "remove" ? "已单个移除" : "撤销完成";
-                actions.appendChild(status);
-            }
-
-            header.appendChild(meta);
-            header.appendChild(actions);
-
-            const winnersEl = document.createElement("div");
-            winnersEl.className = "history-winners";
-            winnersEl.textContent = formatHistoryWinners(entry?.winners);
-
-            item.appendChild(header);
-            item.appendChild(winnersEl);
-            historyList.appendChild(item);
-        });
-    }
-
-    async function undoDraw(entryId) {
-        if (state.isSpinning) return;
-        const entry = (state.history || []).find((h) => h?.id === entryId);
-        if (!entry || entry.type !== "draw" || entry.undone) return;
-
-        const ok = await showConfirm(
-            "撤销本轮抽奖",
-            `确定撤销「${entry.prizeName}」本轮 ${entry.winnerCount || entry.winners?.length || 0} 人的中奖记录吗？\n名额和奖池人员将自动回补。`,
-            { okText: "确认撤销", danger: true }
-        );
-        if (!ok) return;
-
-        const removedRecords = state.winners.filter((w) => w.drawId === entryId);
-        const removedWinners = removedRecords.map((r) => r.winner);
-        state.winners = state.winners.filter((w) => w.drawId !== entryId);
-        entry.undone = true;
-
-        const prize = findPrizeForRecord(entry);
-        if (prize) {
-            prize.count += removedWinners.length;
-        }
-
-        if (!entry.allowRepeatWinner) {
-            const participantsSet = new Set(state.participants.map((p) => String(p.id)));
-            const currentWinnersSet = new Set(state.winners.map((w) => String(w?.winner?.id ?? "")));
-            removedWinners.forEach((w) => {
-                const id = String(w?.id ?? "").trim();
-                const name = String(w?.name ?? "").trim();
-                if (!id || !name) return;
-                if (participantsSet.has(id) || currentWinnersSet.has(id)) return;
-                state.participants.push({ id, name, group: w?.group ?? 0 });
-                participantsSet.add(id);
-            });
-        }
-
-        state.history.push({
-            id: makeHistoryId("undo"),
-            type: "undo",
-            timestamp: Date.now(),
-            prizeId: entry.prizeId,
-            prizeName: entry.prizeName,
-            winners: removedWinners,
-            winnerCount: removedWinners.length,
-            refId: entry.id
-        });
-
-        saveState();
-        saveParticipants();
-        saveWinners();
-        saveHistory();
-        renderWinnersUI();
-        renderHistoryUI();
-        renderPrizeList();
+        if (!Number.isFinite(index) || index < 0 || index >= prizes.length) return;
+        state.currentPrizeIndex = index;
+        if (els.prizeSelector) els.prizeSelector.value = String(index);
+        applyPrizeSettings(prizes[index]);
+        saveCurrentBundle();
         updateStatus();
-        showToast("已撤销本轮抽奖并回补名额", "success");
-    }
-
-    // ====== 中奖名单渲染（含搜索、奖项筛选与统计） ======
-    function syncWinnersFilterOptions() {
-        if (!winnersFilterSelect) return;
-        const prev = winnersFilterSelect.value;
-        const prizeNames = Array.from(new Set(state.winners.map((w) => w.prizeName).filter(Boolean)));
-        winnersFilterSelect.innerHTML = '<option value="">全部奖项</option>';
-        prizeNames.forEach((name) => {
-            const opt = document.createElement("option");
-            opt.value = name;
-            opt.textContent = name;
-            winnersFilterSelect.appendChild(opt);
-        });
-        if (prizeNames.includes(prev)) {
-            winnersFilterSelect.value = prev;
-        } else {
-            winnersFilterPrize = "";
-            winnersFilterSelect.value = "";
-        }
-    }
-
-    function renderWinnersUI() {
-        if (!winnersList) return;
-        winnersList.innerHTML = "";
-        syncWinnersFilterOptions();
-
-        const totalCount = Array.isArray(state.winners) ? state.winners.length : 0;
-        if (winnersPageCountEl) winnersPageCountEl.textContent = `${totalCount} 人`;
-
-        if (totalCount === 0) {
-            const empty = document.createElement("div");
-            empty.className = "empty-state";
-            empty.innerHTML = `
-                <div class="empty-state-icon">🎯</div>
-                <div class="empty-state-title">还没有中奖名单</div>
-                <div class="empty-state-desc">导入名单后，按下空格或点击抽取按钮开始第一轮抽奖</div>
-            `;
-            winnersList.appendChild(empty);
-            return;
-        }
-
-        const q = winnersSearchQuery.trim().toLowerCase();
-        const filtered = state.winners.filter((item) => {
-            if (winnersFilterPrize && item.prizeName !== winnersFilterPrize) return false;
-            if (!q) return true;
-            const name = String(item?.winner?.name ?? "").toLowerCase();
-            const id = String(item?.winner?.id ?? "").toLowerCase();
-            return name.includes(q) || id.includes(q);
-        });
-
-        if (filtered.length === 0) {
-            const empty = document.createElement("div");
-            empty.className = "empty-state";
-            empty.innerHTML = `
-                <div class="empty-state-icon">🔍</div>
-                <div class="empty-state-title">没有匹配的中奖记录</div>
-                <div class="empty-state-desc">请尝试更换搜索关键词或筛选条件</div>
-            `;
-            winnersList.appendChild(empty);
-            return;
-        }
-
-        // 按奖项分组渲染
-        const groups = new Map();
-        filtered.forEach((record) => {
-            const pName = record.prizeName || "未分类奖项";
-            if (!groups.has(pName)) groups.set(pName, []);
-            groups.get(pName).push(record);
-        });
-
-        const orderedNames = Array.from(groups.keys()).sort((a, b) => {
-            const idxA = prizes.findIndex((p) => p.name === a);
-            const idxB = prizes.findIndex((p) => p.name === b);
-            return (idxA >= 0 ? idxA : 9999) - (idxB >= 0 ? idxB : 9999);
-        });
-
-        orderedNames.forEach((prizeName) => {
-            const list = groups.get(prizeName);
-            const group = document.createElement("div");
-            group.className = "prize-group";
-
-            const title = document.createElement("div");
-            title.className = "prize-group-title";
-            const nameSpan = document.createElement("span");
-            nameSpan.textContent = prizeName;
-            const countSpan = document.createElement("span");
-            countSpan.className = "prize-group-count";
-            countSpan.textContent = `${list.length} 人`;
-            title.appendChild(nameSpan);
-            title.appendChild(countSpan);
-
-            const content = document.createElement("div");
-            content.className = "prize-group-content";
-
-            [...list].reverse().forEach((rec) => {
-                const winner = rec.winner;
-                const div = document.createElement("div");
-                div.className = "winner-card";
-
-                const b = document.createElement("b");
-                b.textContent = winner.name;
-
-                const small = document.createElement("small");
-                small.textContent = winner.id;
-
-                const delBtn = document.createElement("button");
-                delBtn.type = "button";
-                delBtn.className = "winner-card-delete";
-                delBtn.title = "移除此中奖者（名额与奖池自动回补）";
-                delBtn.setAttribute("aria-label", `移除 ${winner.name}`);
-                delBtn.textContent = "×";
-                delBtn.addEventListener("click", async (e) => {
-                    e.stopPropagation();
-                    const ok = await showConfirm(
-                        "移除中奖者",
-                        `确定移除「${winner.name} (${winner.id})」在「${prizeName}」的中奖记录？\n该奖项名额将自动 +1，且人员将回到奖池。`,
-                        { okText: "确认移除", danger: true }
-                    );
-                    if (ok) removeWinner(winner.id, prizeName, rec.drawId);
-                });
-
-                div.appendChild(b);
-                div.appendChild(small);
-                div.appendChild(delBtn);
-                content.appendChild(div);
-            });
-
-            group.appendChild(title);
-            group.appendChild(content);
-            winnersList.appendChild(group);
-        });
-    }
-
-    // 修复：移除中奖者时回补奖池并写入历史记录
-    function removeWinner(winnerId, prizeName, drawId) {
-        const targetIndex = state.winners.findIndex(
-            (w) =>
-                String(w?.winner?.id) === String(winnerId) &&
-                w.prizeName === prizeName &&
-                (!drawId || w.drawId === drawId)
-        );
-        if (targetIndex < 0) return;
-
-        const [removed] = state.winners.splice(targetIndex, 1);
-        const prize = findPrizeForRecord(removed);
-        if (prize) {
-            prize.count = Math.max(0, (prize.count || 0) + 1);
-        }
-
-        // 回补到参与奖池（如果不允许重复中奖且此人不再有其他中奖记录）
-        if (!state.allowRepeatWinner && removed?.winner) {
-            const idStr = String(removed.winner.id ?? "").trim();
-            const existsInPool = state.participants.some((p) => String(p.id) === idStr);
-            const stillWon = state.winners.some((w) => String(w?.winner?.id ?? "") === idStr);
-            if (idStr && !existsInPool && !stillWon) {
-                state.participants.push({
-                    id: idStr,
-                    name: String(removed.winner.name ?? "").trim(),
-                    group: removed.winner.group ?? 0
-                });
-            }
-        }
-
-        state.history.push({
-            id: makeHistoryId("remove"),
-            type: "remove",
-            timestamp: Date.now(),
-            prizeId: prize?.id ?? removed?.prizeId ?? null,
-            prizeName,
-            winners: [removed.winner],
-            winnerCount: 1
-        });
-
-        saveState();
-        saveParticipants();
-        saveWinners();
-        saveHistory();
-        renderWinnersUI();
-        renderHistoryUI();
         renderPrizeList();
-        updateStatus();
-        showToast(`已移除 ${removed.winner.name} 并回补名额`, "success");
-    }
-
-    function applyNoRepeatFilter() {
-        if (state.allowRepeatWinner) return;
-        if (!Array.isArray(state.participants) || state.participants.length === 0) return;
-        const wonIds = new Set(
-            (state.winners || [])
-                .map((w) => String(w?.winner?.id ?? "").trim())
-                .filter(Boolean)
-        );
-        if (wonIds.size === 0) return;
-        state.participants = state.participants.filter((p) => !wonIds.has(String(p?.id ?? "").trim()));
-    }
-
-    // ====== 照片墙 ======
-    function waitImagesLoaded(imgEls) {
-        const list = Array.from(imgEls || []);
-        const TIMEOUT_MS = 2500;
-        return Promise.all(
-            list.map((img) => {
-                if (img.complete) return Promise.resolve();
-                return new Promise((resolve) => {
-                    const timer = setTimeout(resolve, TIMEOUT_MS);
-                    const finish = () => {
-                        clearTimeout(timer);
-                        resolve();
-                    };
-                    img.addEventListener("load", finish, { once: true });
-                    img.addEventListener("error", finish, { once: true });
-                });
-            })
-        );
-    }
-
-    function pickTileClass() {
-        const r = Math.random();
-        if (r < 0.1) return "tile-big";
-        if (r < 0.28) return "tile-wide";
-        if (r < 0.46) return "tile-tall";
-        return "";
-    }
-
-    function buildPhotoWallGrid(urls, tileCount) {
-        const grid = document.createElement("div");
-        grid.className = "photo-wall-grid";
-        const shuffled = shuffleArray(urls);
-        const count = Math.max(1, tileCount);
-        const maxRetry = Math.max(1, Math.min(shuffled.length, 6));
-        for (let i = 0; i < count; i++) {
-            const tile = document.createElement("div");
-            const sizeClass = pickTileClass();
-            tile.className = sizeClass ? `photo-tile ${sizeClass}` : "photo-tile";
-            const img = document.createElement("img");
-            img.loading = "eager";
-            img.decoding = "async";
-            const assignSrc = (attempt) => {
-                const retry = Number.isFinite(attempt) ? attempt : 0;
-                if (!shuffled.length || retry >= maxRetry) {
-                    img.removeAttribute("src");
-                    img.style.display = "none";
-                    return;
-                }
-                img.dataset.retry = String(retry);
-                img.src = shuffled[(i + retry) % shuffled.length];
-            };
-            assignSrc(0);
-            img.addEventListener("error", () => {
-                const next = Number.parseInt(img.dataset.retry || "0", 10) + 1;
-                assignSrc(next);
-            });
-            tile.appendChild(img);
-            grid.appendChild(tile);
-        }
-        return grid;
-    }
-
-    function startPhotoWallScroll(wallKey, trackEl, firstGridEl, speedMultiplier, startOffsetRatio) {
-        if (!trackEl || !firstGridEl) return;
-        const wall = state.photoWalls[wallKey];
-        if (wall?.anim) {
-            try { wall.anim.cancel(); } catch {}
-            wall.anim = null;
-        }
-        const distance = Math.round(firstGridEl.getBoundingClientRect().height);
-        if (!distance || distance < 50) return;
-        const offset = Math.round(distance * (startOffsetRatio || 0));
-        const normalizedOffset = ((offset % distance) + distance) % distance;
-        const duration = Math.max(16000, (distance * 38) / Math.max(0.6, speedMultiplier || 1));
-        const anim = trackEl.animate(
-            [
-                { transform: `translate3d(0, ${-normalizedOffset}px, 0)` },
-                { transform: `translate3d(0, ${-(distance + normalizedOffset)}px, 0)` }
-            ],
-            { duration, iterations: Infinity, easing: "linear" }
-        );
-        if (wall) wall.anim = anim;
-    }
-
-    function stopPhotoWalls() {
-        const leftEl = document.getElementById("photo-wall");
-        const rightEl = document.getElementById("photo-wall-right");
-        if (leftEl) leftEl.style.display = "none";
-        if (rightEl) rightEl.style.display = "none";
-        ["left", "right"].forEach((key) => {
-            const wall = state.photoWalls[key];
-            if (wall?.anim) {
-                try { wall.anim.cancel(); } catch {}
-                wall.anim = null;
-            }
-            if (wall) {
-                wall.trackEl = null;
-                wall.gridEl = null;
-            }
-        });
-    }
-
-    async function ensurePhotoWallUrls() {
-        if (state.photoWallUrls && state.photoWallUrls.length) return state.photoWallUrls;
-        let urls = [];
-        if (backend && typeof backend.fetchPhotowall === "function") {
-            urls = await backend.fetchPhotowall();
-        } else {
-            try {
-                const res = await fetch(`./api/photowall?v=${Date.now()}`, { cache: "no-store" });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (Array.isArray(data)) urls = data.map((u) => String(u || "").trim()).filter(Boolean);
-                }
-            } catch {}
-        }
-        state.photoWallUrls = urls;
-        return urls;
-    }
-
-    async function setupPhotoWalls() {
-        const leftEl = document.getElementById("photo-wall");
-        const leftTrack = document.getElementById("photo-wall-track");
-        const rightEl = document.getElementById("photo-wall-right");
-        const rightTrack = document.getElementById("photo-wall-track-right");
-        if (!leftEl || !leftTrack || !rightEl || !rightTrack) return;
-
-        if (!state.photoWallEnabled) {
-            stopPhotoWalls();
-            return;
-        }
-
-        const urls = await ensurePhotoWallUrls();
-        if (!urls.length) {
-            stopPhotoWalls();
-            return;
-        }
-
-        leftEl.style.display = "block";
-        rightEl.style.display = "block";
-        const cols = state.photoWallCols || 3;
-        leftEl.style.setProperty("--photo-wall-cols", cols);
-        rightEl.style.setProperty("--photo-wall-cols", cols);
-        const widthVal = state.photoWallWidth || 23;
-        leftEl.style.setProperty("--photo-wall-width", `${widthVal}vw`);
-        rightEl.style.setProperty("--photo-wall-width", `${widthVal}vw`);
-
-        const leftViewport = leftEl.querySelector(".photo-wall-viewport");
-        const viewportHeight = leftViewport ? leftViewport.clientHeight : window.innerHeight;
-        const approxRows = Math.ceil(viewportHeight / 100) + 14;
-        const tileCount = Math.max(60, Math.min(120, Math.max(approxRows * 6, urls.length * 4)));
-
-        const leftGridA = buildPhotoWallGrid(urls, tileCount);
-        leftTrack.replaceChildren(leftGridA);
-        await waitImagesLoaded(leftGridA.querySelectorAll("img"));
-        leftTrack.appendChild(leftGridA.cloneNode(true));
-        await waitImagesLoaded(leftTrack.querySelectorAll("img"));
-        state.photoWalls.left.trackEl = leftTrack;
-        state.photoWalls.left.gridEl = leftGridA;
-
-        const rightGridA = buildPhotoWallGrid(urls, tileCount);
-        rightTrack.replaceChildren(rightGridA);
-        await waitImagesLoaded(rightGridA.querySelectorAll("img"));
-        rightTrack.appendChild(rightGridA.cloneNode(true));
-        await waitImagesLoaded(rightTrack.querySelectorAll("img"));
-        state.photoWalls.right.trackEl = rightTrack;
-        state.photoWalls.right.gridEl = rightGridA;
-
-        startPhotoWallScroll("left", leftTrack, leftGridA, 1, 0);
-        startPhotoWallScroll("right", rightTrack, rightGridA, 1.12, 0.52);
-
-        if (!state.photoWallResizeBound) {
-            state.photoWallResizeBound = true;
-            window.addEventListener("resize", () => {
-                if (state.photoWallResizeTimer) window.clearTimeout(state.photoWallResizeTimer);
-                state.photoWallResizeTimer = window.setTimeout(() => {
-                    if (!state.photoWallEnabled) return;
-                    const l = state.photoWalls.left;
-                    const r = state.photoWalls.right;
-                    if (l?.trackEl && l?.gridEl) startPhotoWallScroll("left", l.trackEl, l.gridEl, 1, 0);
-                    if (r?.trackEl && r?.gridEl) startPhotoWallScroll("right", r.trackEl, r.gridEl, 1.12, 0.52);
-                }, 140);
-            });
-        }
-    }
-
-    // 配置文件保存总名额，抽奖进度与快照保存剩余名额。
-    function findPrizeForRecord(record) {
-        return record.prizeId == null
-            ? prizes.find((prize) => prize.name === record.prizeName)
-            : prizes.find((prize) => String(prize.id) === String(record.prizeId));
-    }
-
-    function adjustPrizeCounts(prizeList, winners, direction) {
-        const winsById = new Map();
-        const legacyWinsByName = new Map();
-        for (const winner of winners) {
-            if (!winner) continue;
-            const hasId = winner.prizeId != null;
-            const counts = hasId ? winsById : legacyWinsByName;
-            const key = hasId ? String(winner.prizeId) : winner.prizeName;
-            counts.set(key, (counts.get(key) ?? 0) + 1);
-        }
-        return prizeList.map((prize) => {
-            const won = (winsById.get(String(prize.id)) ?? 0) + (legacyWinsByName.get(prize.name) ?? 0);
-            return { ...prize, count: Math.max(0, prize.count + direction * won) };
-        });
-    }
-
-    function writePrizeConfig(config) {
-        const payload = JSON.stringify(config);
-        prizeConfigWriteQueue = prizeConfigWriteQueue.then(async () => {
-            const result = await backend?.savePrizesToServer(config);
-            if (!result?.savedToServer) return false;
-            try {
-                if (localStorage.getItem(STORAGE_KEY_PENDING_PRIZE_CONFIG) === payload) {
-                    localStorage.removeItem(STORAGE_KEY_PENDING_PRIZE_CONFIG);
-                }
-            } catch {}
-            return true;
-        }).catch(() => false);
-        return prizeConfigWriteQueue;
-    }
-
-    function savePrizeConfigFile() {
-        const config = adjustPrizeCounts(prizes, state.winners, 1);
-        try {
-            localStorage.setItem(STORAGE_KEY_PENDING_PRIZE_CONFIG, JSON.stringify(config));
-        } catch {}
-        return writePrizeConfig(config);
-    }
-
-    async function loadPrizeConfig(fallbackPrizes = readStoredPrizes(STORAGE_KEY_PRIZES)) {
-        let config = readStoredPrizes(STORAGE_KEY_PENDING_PRIZE_CONFIG);
-        if (!config) {
-            try {
-                const res = await fetch(`./prizes.json?v=${Date.now()}`, { cache: "no-store" });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (Array.isArray(data)) config = data.map(normalizePrizeItem).filter((p) => p.name);
-                }
-            } catch (e) {
-                console.warn("prizes.json 加载失败，尝试使用本地存储", e);
-            }
-        }
-
-        if (config) {
-            prizes = adjustPrizeCounts(config, state.winners, -1);
-        } else {
-            prizes = fallbackPrizes ?? [
-                { id: 1, name: "三等奖", count: 5, drawCount: 5, blacklist: [] },
-                { id: 2, name: "二等奖", count: 3, drawCount: 3, blacklist: [] },
-                { id: 3, name: "一等奖", count: 1, drawCount: 1, blacklist: [] }
-            ];
-        }
-        saveState();
     }
 
     function initPrizeSelector() {
-        if (!prizeSelector) return;
-        prizeSelector.innerHTML = "";
+        if (!els.prizeSelector) return;
+        els.prizeSelector.innerHTML = "";
         prizes.forEach((prize, index) => {
-            const option = document.createElement("option");
-            option.value = String(index);
-            option.textContent = `${prize.name}（剩 ${prize.count}）`;
-            prizeSelector.appendChild(option);
+            const opt = document.createElement("option");
+            opt.value = String(index);
+            opt.textContent = `${prize.name}（剩 ${prize.count}/${prize.totalCount}）`;
+            els.prizeSelector.appendChild(opt);
         });
         if (state.currentPrizeIndex >= prizes.length) {
             state.currentPrizeIndex = Math.max(0, prizes.length - 1);
         }
-        prizeSelector.value = String(state.currentPrizeIndex);
+        els.prizeSelector.value = String(state.currentPrizeIndex);
         renderPrizeList();
     }
 
-    function resetPrizeForm() {
-        if (editPrizeIndexInput) editPrizeIndexInput.value = "";
-        if (prizeFormTitle) prizeFormTitle.textContent = "➕ 新增奖项";
-        if (cancelEditPrizeBtn) cancelEditPrizeBtn.setAttribute("hidden", "");
-        if (addPrizeBtn) addPrizeBtn.textContent = "添加并保存配置";
-        if (addPrizeNameInput) addPrizeNameInput.value = "";
-        if (addPrizeCountInput) addPrizeCountInput.value = "1";
-        if (addPrizeDrawCountInput) addPrizeDrawCountInput.value = "3";
-        if (addPrizeBlacklistInput) addPrizeBlacklistInput.value = "";
-    }
-
-    function startEditPrize(index) {
-        const prize = prizes[index];
-        if (!prize) return;
-        if (editPrizeIndexInput) editPrizeIndexInput.value = String(index);
-        if (prizeFormTitle) prizeFormTitle.textContent = `✎ 编辑奖项`;
-        if (cancelEditPrizeBtn) cancelEditPrizeBtn.removeAttribute("hidden");
-        if (addPrizeBtn) addPrizeBtn.textContent = "保存奖项修改";
-        if (addPrizeNameInput) addPrizeNameInput.value = prize.name;
-        if (addPrizeCountInput) addPrizeCountInput.value = String(prize.count);
-        if (addPrizeDrawCountInput) addPrizeDrawCountInput.value = String(prize.drawCount || 1);
-        if (addPrizeBlacklistInput) {
-            addPrizeBlacklistInput.value = Array.isArray(prize.blacklist) ? prize.blacklist.join(", ") : "";
-        }
-        document.getElementById("prize-editor-group")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-
     function renderPrizeList() {
-        const listEl = document.getElementById("prize-list");
-        const countEl = document.getElementById("prize-count");
-        if (!listEl) return;
-        listEl.innerHTML = "";
-        if (countEl) countEl.textContent = String(prizes.length);
-
-        if (prizes.length === 0) {
-            const empty = document.createElement("div");
-            empty.className = "prize-list-item";
-            empty.style.justifyContent = "center";
-            empty.style.color = "rgba(255,255,255,0.45)";
-            empty.textContent = "暂无奖项";
-            listEl.appendChild(empty);
+        if (!els.prizeList) return;
+        els.prizeList.innerHTML = "";
+        if (els.prizeCount) els.prizeCount.textContent = String(prizes.length);
+        if (!prizes.length) {
+            els.prizeList.innerHTML = '<div class="prize-list-item" style="justify-content:center;opacity:0.5">暂无奖项</div>';
             return;
         }
-
         prizes.forEach((prize, index) => {
             const item = document.createElement("div");
             item.className = "prize-list-item";
@@ -1362,14 +864,12 @@
 
             const name = document.createElement("div");
             name.className = "prize-list-item-name";
-            name.textContent = prize.name;
-            name.title = prize.blacklist?.length
-                ? `${prize.name}（排除分组：${prize.blacklist.join(",")}）`
-                : prize.name;
+            name.textContent = `${prize.isGrand ? "👑 " : ""}${prize.name}`;
+            name.title = `${prize.name} | 总额 ${prize.totalCount} · 已发 ${prize.issuedCount} · 剩余 ${prize.count}`;
 
             const count = document.createElement("div");
             count.className = "prize-list-item-count";
-            count.textContent = `×${prize.count}`;
+            count.textContent = `${prize.count}/${prize.totalCount}`;
 
             const actions = document.createElement("div");
             actions.className = "prize-list-item-actions";
@@ -1377,202 +877,253 @@
             const useBtn = document.createElement("button");
             useBtn.type = "button";
             useBtn.className = "prize-list-item-btn";
-            useBtn.title = "切换为当前奖项";
             useBtn.textContent = "▶";
-            useBtn.addEventListener("click", (e) => {
-                e.stopPropagation();
-                switchToPrizeIndex(index);
-            });
+            useBtn.title = "切换为此奖项";
+            useBtn.onclick = (e) => { e.stopPropagation(); switchToPrizeIndex(index); };
 
             const editBtn = document.createElement("button");
             editBtn.type = "button";
             editBtn.className = "prize-list-item-btn";
-            editBtn.title = "编辑此奖项";
             editBtn.textContent = "✎";
-            editBtn.addEventListener("click", (e) => {
-                e.stopPropagation();
-                startEditPrize(index);
-            });
+            editBtn.title = "编辑奖项";
+            editBtn.onclick = (e) => { e.stopPropagation(); startEditPrize(index); };
 
             const delBtn = document.createElement("button");
             delBtn.type = "button";
             delBtn.className = "prize-list-item-btn danger";
-            delBtn.title = "删除此奖项";
             delBtn.textContent = "×";
-            delBtn.addEventListener("click", async (e) => {
+            delBtn.title = "删除奖项";
+            delBtn.onclick = async (e) => {
                 e.stopPropagation();
-                const ok = await showConfirm("删除奖项", `确定删除奖项「${prize.name}」？`, { okText: "删除", danger: true });
+                if (prize.issuedCount > 0) {
+                    showToast("该奖项已有中奖记录，请先撤销后再删除", "warning");
+                    return;
+                }
+                const ok = await showConfirm("删除奖项", `确定删除「${prize.name}」？`, { okText: "删除", danger: true });
                 if (!ok) return;
                 prizes.splice(index, 1);
-                if (state.currentPrizeIndex >= prizes.length) {
-                    state.currentPrizeIndex = Math.max(0, prizes.length - 1);
-                }
-                saveState();
-                await savePrizeConfigFile();
+                if (state.currentPrizeIndex >= prizes.length) state.currentPrizeIndex = Math.max(0, prizes.length - 1);
+                saveCurrentBundle();
+                await savePrizeConfigFile(prizes);
                 initPrizeSelector();
-                applyPrizeDrawCount(getCurrentPrize());
                 updateStatus();
-                showToast(`已删除「${prize.name}」`, "success");
-            });
+            };
 
-            actions.appendChild(useBtn);
-            actions.appendChild(editBtn);
-            actions.appendChild(delBtn);
-
-            item.appendChild(name);
-            item.appendChild(count);
-            item.appendChild(actions);
-            listEl.appendChild(item);
+            actions.append(useBtn);
+            if (state.mode !== "live") actions.append(editBtn, delBtn);
+            item.append(name, count, actions);
+            els.prizeList.appendChild(item);
         });
     }
 
-    function getCurrentPrize() {
-        return prizes[state.currentPrizeIndex];
+    function resetPrizeForm() {
+        els.editPrizeIndex.value = "";
+        els.prizeFormTitle.textContent = "➕ 新增奖项";
+        els.cancelEditPrizeBtn.setAttribute("hidden", "");
+        els.addPrizeBtn.textContent = "添加并保存配置";
+        els.addPrizeName.value = "";
+        els.addPrizeCount.value = "1";
+        els.addPrizeDrawCount.value = "3";
+        els.addPrizePreset.value = "standard";
+        els.addPrizeGrand.checked = false;
+        els.addPrizePoster.value = "";
+        els.addPrizeBlacklist.value = "";
+        els.addPrizeExcludedIds.value = "";
     }
 
-    function applyPrizeDrawCount(prize) {
-        if (!prize || !prize.drawCount) return;
-        const next = clampInt(prize.drawCount, 1, 5, state.machineCount);
-        if (next === state.machineCount) return;
-        state.machineCount = next;
-        if (machineCountInput) machineCountInput.value = String(next);
-        if (!state.isSpinning) renderMachines(next, true);
-    }
-
-    function findNextAvailablePrizeIndex(fromIndex) {
-        for (let i = fromIndex + 1; i < prizes.length; i++) {
-            if (prizes[i] && prizes[i].count > 0) return i;
-        }
-        return -1;
-    }
-
-    function switchToPrizeIndex(index) {
-        if (!Number.isFinite(index) || index < 0 || index >= prizes.length) return;
-        state.currentPrizeIndex = index;
-        if (prizeSelector) prizeSelector.value = String(index);
-        applyPrizeDrawCount(prizes[index]);
-        updateStatus();
-        renderPrizeList();
-    }
-
-    function getValidParticipants(prize) {
-        if (!prize) return [];
-        let pool = [...state.participants];
-        if (Array.isArray(prize.blacklist) && prize.blacklist.length > 0) {
-            const blacklistSet = new Set(prize.blacklist.map((v) => String(v)));
-            pool = pool.filter((p) => {
-                const g = p.group !== undefined ? String(p.group) : "0";
-                const n = String(p.name ?? "");
-                return !blacklistSet.has(g) && !blacklistSet.has(n);
-            });
-        }
-        return pool;
+    function startEditPrize(index) {
+        const p = prizes[index];
+        if (!p) return;
+        els.editPrizeIndex.value = String(index);
+        els.prizeFormTitle.textContent = `✎ 编辑奖项（已发 ${p.issuedCount}）`;
+        els.cancelEditPrizeBtn.removeAttribute("hidden");
+        els.addPrizeBtn.textContent = "保存奖项修改";
+        els.addPrizeName.value = p.name;
+        els.addPrizeCount.value = String(p.totalCount);
+        els.addPrizeDrawCount.value = String(p.drawCount || 1);
+        els.addPrizePreset.value = p.preset || "standard";
+        els.addPrizeGrand.checked = !!p.isGrand;
+        els.addPrizePoster.value = p.posterUrl || "";
+        els.addPrizeBlacklist.value = (p.excludedGroups || []).join(", ");
+        els.addPrizeExcludedIds.value = (p.excludedIds || []).join(", ");
+        document.getElementById("prize-editor-group")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
 
     function updateStatus() {
         const prize = getCurrentPrize();
-        if (sidebarPrizeLeft) sidebarPrizeLeft.textContent = String(prize?.count ?? 0);
-        if (validParticipantsCountEl) validParticipantsCountEl.textContent = String(getValidParticipants(prize).length);
-        updateDrawStats();
+        const elig = getEligibility(prize);
+        const nextIdx = findNextAvailablePrizeIndex(state.currentPrizeIndex);
+        const nextPrize = nextIdx >= 0 ? prizes[nextIdx] : null;
 
-        if (totalParticipantsCount) {
-            let total = state.participants.length;
-            if (!state.allowRepeatWinner) {
-                const uniqueIds = new Set([
-                    ...state.participants.map((p) => String(p.id)),
-                    ...state.winners.map((w) => String(w?.winner?.id ?? ""))
-                ]);
-                uniqueIds.delete("");
-                total = uniqueIds.size;
+        const statPrize = document.getElementById("stat-current-prize");
+        const statLeft = document.getElementById("stat-prize-left");
+        const statPool = document.getElementById("stat-pool-count");
+        const statNext = document.getElementById("stat-next-prize");
+        if (statPrize) {
+            statPrize.textContent = prize?.name || "—";
+            statPrize.title = prize?.name || "";
+        }
+        if (statLeft) statLeft.textContent = prize ? `${prize.count} / ${prize.totalCount}` : "0 / 0";
+        if (statPool) statPool.textContent = String(elig.pool.length);
+        if (statNext) statNext.textContent = nextPrize ? nextPrize.name : "无（压轴）";
+
+        if (els.sidebarPrizeTotal) els.sidebarPrizeTotal.textContent = String(prize?.totalCount ?? 0);
+        if (els.sidebarPrizeIssued) els.sidebarPrizeIssued.textContent = String(prize?.issuedCount ?? 0);
+        if (els.sidebarPrizeLeft) els.sidebarPrizeLeft.textContent = String(prize?.count ?? 0);
+        if (els.totalParticipantsCount) els.totalParticipantsCount.textContent = String(state.participants.length);
+        if (els.totalWinnersCount) els.totalWinnersCount.textContent = String(state.winners.length);
+
+        if (els.eligibilityPreview) {
+            const filters = [];
+            if (elig.excludedByWon > 0) filters.push(`已中奖过滤 ${elig.excludedByWon}`);
+            if (elig.excludedByGroup > 0) filters.push(`分组排除 ${elig.excludedByGroup}`);
+            if (elig.excludedById > 0) filters.push(`指定工号排除 ${elig.excludedById}`);
+            const warn = prize && (state.allowRepeatWinner ? Math.min(prize.drawCount,prize.count) : prize.count) > elig.pool.length && state.participants.length > 0
+                ? " ⚠️ 剩余名额大于有效奖池"
+                : "";
+            els.eligibilityPreview.innerHTML = `有效奖池：<strong>${elig.pool.length}</strong> 人${filters.length ? `（${filters.join(" / ")}）` : ""}${warn}`;
+        }
+
+        // 待机奖品海报条
+        if (els.idlePosterStrip) {
+            const shouldShow = state.showIdlePoster && state.phase === "idle" && !state.isContinuousSpinning && !!prize;
+            if (shouldShow) {
+                els.idlePosterStrip.removeAttribute("hidden");
+                els.idlePosterPill.textContent = prize.isGrand ? "👑 压轴特等奖" : (PROGRAM_PRESETS[prize.preset]?.label || "即将抽取");
+                els.idlePosterTitle.textContent = prize.name;
+                els.idlePosterRule.textContent = buildPublicRuleSummary(prize, elig);
+                if (prize.posterUrl) {
+                    els.idlePosterImg.src = prize.posterUrl;
+                    els.idlePosterImg.removeAttribute("hidden");
+                } else {
+                    els.idlePosterImg.setAttribute("hidden", "");
+                }
+            } else {
+                els.idlePosterStrip.setAttribute("hidden", "");
             }
-            totalParticipantsCount.textContent = String(total);
         }
-        if (totalWinnersCount) totalWinnersCount.textContent = String(state.winners.length);
 
-        // 同步下拉框剩余名额文案
-        if (prizeSelector && prizeSelector.options[state.currentPrizeIndex] && prize) {
-            prizeSelector.options[state.currentPrizeIndex].textContent = `${prize.name}（剩 ${prize.count}）`;
+        if (els.prizeSelector && els.prizeSelector.options[state.currentPrizeIndex] && prize) {
+            els.prizeSelector.options[state.currentPrizeIndex].textContent = `${prize.name}（剩 ${prize.count}/${prize.totalCount}）`;
         }
-        updateButtonStatus();
+
+        updateButtonStatus(elig.pool.length, nextIdx);
+        const formal = state.mode === "live";
+        const blocked = live.blocked || liveError || (formal && !live.owns);
+        if (blocked || invalidRoster || loadingRoster || !initialized) {
+            els.actionBtn.disabled = true;
+            els.actionBtn.textContent = blocked ? (live.uncertain || liveError ? "正在核对本轮" : live.busy ? "正在保存" : "备用控台 · 只读") : "请核对名单";
+        }
+        document.querySelectorAll("#prize-editor-group input,#prize-editor-group button,#prize-editor-group select,#excel-upload,#allow-repeat-winner,#load-sample-btn,#import-json,#clear-winners-btn,#machine-count,#sealed-mode,#custom-title-input").forEach(n=>n.disabled=formal || locked());
+        els.machineCountInput.disabled = formal || locked();
+        els.prizeSelector.disabled = blocked || locked();
+        els.sidebarToggle.disabled = locked();
+        els.openLiveHandoffBtn.disabled = locked() || invalidRoster || loadingRoster;
+        els.nextPrizeBtn.disabled ||= blocked;
+        if (rosterLabel) els.fileNameDisplay.textContent = rosterLabel;
+        if (restoredLegacy) {
+            els.actionBtn.disabled = true;
+            els.actionBtn.textContent = "旧进度已恢复 · 核对后开启正式场";
+        }
+        if (live.book?.sealed) {
+            els.eligibilityPreview.textContent="已封存 · 依据开场时的资格池分配";
+            el("idle-poster-rule").textContent="已封存 · 按节目单揭晓";
+            el("stat-pool-count").textContent="已封存";
+        }
+        els.createBackupBtn.disabled = formal && !live.owns;
+        el("take-control").hidden = !formal || live.owns;
+        el("director-open").disabled = locked() && state.phase!=="awarding";
+        el("awarding-finish-btn").disabled = blocked;
+        el("awarding-close-icon").disabled = blocked;
+        document.body.dataset.phase = state.phase;
+        director?.update();
+        requestAnimationFrame(resizeMachine);
+        broadcastStage();
     }
 
-    function updateButtonStatus() {
+    function updateButtonStatus(validPoolCount, nextIdx) {
         const prize = getCurrentPrize();
-        actionBtn.classList.remove("is-guide", "is-stop");
+        const prefix = state.mode === "rehearsal" ? "彩排试抽" : "开始抽取";
+        els.actionBtn.classList.remove("is-guide", "is-stop");
+
+        if (els.nextPrizeBtn) {
+            els.nextPrizeBtn.disabled = state.isSpinning || state.isContinuousSpinning || state.phase === "awarding" || nextIdx < 0;
+        }
+        if (els.quickRevealBtn) {
+            const showRush = state.isSpinning || (state.isContinuousSpinning && !!stepDrawState);
+            if (showRush) els.quickRevealBtn.removeAttribute("hidden");
+            else els.quickRevealBtn.setAttribute("hidden", "");
+        }
 
         if (state.isSpinning) {
-            actionBtn.disabled = true;
-            actionBtn.textContent = "抽奖中...";
-            delete actionBtn.dataset.mode;
-            delete actionBtn.dataset.nextPrizeIndex;
+            els.actionBtn.disabled = true;
+            els.actionBtn.textContent = "抽奖进行中...";
+            delete els.actionBtn.dataset.mode;
             return;
         }
         if (state.isContinuousSpinning) {
-            actionBtn.disabled = false;
-            actionBtn.classList.add("is-stop");
-            actionBtn.textContent = "⏹ 停止揭晓";
-            delete actionBtn.dataset.mode;
-            delete actionBtn.dataset.nextPrizeIndex;
+            els.actionBtn.disabled = false;
+            els.actionBtn.classList.add("is-stop");
+            els.actionBtn.textContent = state.hotkeyContinuousPress ? "⏹ 逐位叫停" : "⏹ 停止揭晓";
+            delete els.actionBtn.dataset.mode;
             return;
         }
         if (state.participants.length === 0) {
-            actionBtn.disabled = false;
-            actionBtn.classList.add("is-guide");
-            actionBtn.textContent = "📂 导入名单或加载演示数据";
-            actionBtn.dataset.mode = "import-guide";
-            delete actionBtn.dataset.nextPrizeIndex;
+            els.actionBtn.disabled = false;
+            els.actionBtn.classList.add("is-guide");
+            els.actionBtn.textContent = "📂 导入名单或加载演示数据";
+            els.actionBtn.dataset.mode = "import-guide";
             return;
         }
         if (!prize || prize.count <= 0) {
-            const nextIndex = findNextAvailablePrizeIndex(state.currentPrizeIndex);
-            if (nextIndex >= 0) {
-                actionBtn.disabled = false;
-                actionBtn.textContent = `切换下一奖项：${prizes[nextIndex].name}`;
-                actionBtn.dataset.mode = "next-prize";
-                actionBtn.dataset.nextPrizeIndex = String(nextIndex);
-            } else {
-                actionBtn.disabled = true;
-                actionBtn.textContent = "🎉 全部奖项已抽完";
-                delete actionBtn.dataset.mode;
-                delete actionBtn.dataset.nextPrizeIndex;
-            }
+            els.actionBtn.disabled = true;
+            els.actionBtn.textContent = nextIdx >= 0 ? "本奖项已抽完（请按 N 切下一奖）" : "🎉 全部奖项已抽完";
+            delete els.actionBtn.dataset.mode;
             return;
         }
-        actionBtn.disabled = false;
-        const hotkeyHint = state.hotkeyEnabled && state.hotkeyKey ? ` [${state.hotkeyKey}]` : "";
-        actionBtn.textContent = `开始抽取 ${prize.name}${hotkeyHint}`;
-        delete actionBtn.dataset.mode;
-        delete actionBtn.dataset.nextPrizeIndex;
+        if (validPoolCount === 0 || (live.book && validPoolCount < Math.min(prize.drawCount,prize.count))) {
+            els.actionBtn.disabled = true;
+            els.actionBtn.textContent = "有效奖池不足 · 请核对资格或切换奖项";
+            delete els.actionBtn.dataset.mode;
+            return;
+        }
+
+        els.actionBtn.disabled = false;
+        const hk = state.hotkeyEnabled && state.hotkeyKey ? ` [${state.hotkeyKey}]` : "";
+        els.actionBtn.textContent = `${prefix} ${prize.name}${hk}`;
+        delete els.actionBtn.dataset.mode;
     }
 
-    // ====== 老虎机渲染与滚动引擎 ======
-    function buildRowsHtml(rowCount) {
-        const windows = (reelClass) =>
-            Array.from({ length: REEL_COUNT }, () =>
-                `<div class="reel-window"><div class="reel ${reelClass}"><div class="reel-container"></div></div></div>`
-            ).join("");
-
-        let rowsHtml = "";
-        for (let i = 0; i < rowCount; i++) {
-            rowsHtml += `
-                <div class="slot-row" data-row-index="${i}">
-                    <div class="reel-frame reel-frame-grid">
-                        ${windows("main-reel")}
-                        <div class="payline"></div>
-                    </div>
-                </div>
-            `.trim();
+    function setStepFeedback(text) {
+        if (!els.stepFeedbackPill) return;
+        if (!text) {
+            els.stepFeedbackPill.setAttribute("hidden", "");
+            els.stepFeedbackPill.textContent = "";
+        } else {
+            els.stepFeedbackPill.removeAttribute("hidden");
+            els.stepFeedbackPill.textContent = text;
         }
-        return `<div class="big-slot-machine"><div class="slot-rows-container">${rowsHtml}</div></div>`;
+        broadcastStage(text);
+    }
+
+    // ====== 老虎机渲染与滚动引擎（支持催场立即中止并定格） ======
+    function buildRowsHtml(rowCount) {
+        const windows = () =>
+            Array.from({ length: REEL_COUNT }, () =>
+                '<div class="reel-window"><div class="reel main-reel"><div class="reel-container"></div></div></div>'
+            ).join("");
+        let html = "";
+        for (let i = 0; i < rowCount; i++) {
+            html += `<div class="slot-row" data-row-index="${i}"><div class="reel-frame reel-frame-grid">${windows()}<div class="payline"></div></div></div>`;
+        }
+        return `<div class="big-slot-machine"><div class="slot-rows-container">${html}</div></div>`;
     }
 
     function fillReelStrip(reelEl, repeatCount, firstChar) {
         const container = reelEl.querySelector(".reel-container");
         container.innerHTML = "";
-        const baseChars = [];
-        for (let i = 0; i < repeatCount; i++) baseChars.push(randomChar());
+        const baseChars = Array.from({ length: repeatCount }, () => randomChar());
         if (firstChar != null && baseChars.length > 0) baseChars[0] = firstChar;
-
         const frag = document.createDocumentFragment();
         for (let pass = 0; pass < 2; pass++) {
             for (let i = 0; i < baseChars.length; i++) {
@@ -1587,77 +1138,64 @@
         reelEl.style.transform = "translateY(0)";
     }
 
-    function initRow(rowEl) {
-        const mainReels = Array.from(rowEl.querySelectorAll(".main-reel"));
-        mainReels.forEach((reel) => fillReelStrip(reel, MAIN_REPEAT, randomChar()));
-        return { root: rowEl, mainReels };
-    }
-
     function resizeMachine() {
-        const container = document.getElementById("machines-container");
-        if (!container) return;
-        const machine = container.querySelector(".big-slot-machine");
-        if (!machine) return;
+        const container = els.machinesContainer;
+        const machine = container?.querySelector(".big-slot-machine");
+        if (!container || !machine) return;
+        if (el("top-controls")) {
+            const toolbar = el("top-controls");
+            const cutoff = Math.ceil(Math.max(toolbar.getBoundingClientRect().bottom, els.rehearsalBanner.getBoundingClientRect().bottom)) + 7;
+            document.body.style.setProperty("--controls-cutoff",cutoff+"px");
+        }
         const header = document.querySelector("#page-draw header");
-
         if (header) header.style.display = "";
-        const prevTransform = machine.style.transform;
         machine.style.transform = "none";
-
         const mw = machine.offsetWidth;
         const mh = machine.offsetHeight;
         let cw = container.clientWidth;
         let ch = container.clientHeight;
-        if (mw === 0 || mh === 0) return;
-
+        if (!mw || !mh) return;
         let scaleX = cw / mw;
         let scaleY = ch / mh;
-
-        if (header && scaleY < 0.56) {
+        if (header && scaleY < 0.54) {
             header.style.display = "none";
             ch = container.clientHeight;
             cw = container.clientWidth;
             scaleX = cw / mw;
             scaleY = ch / mh;
         }
-
         const scale = Math.min(scaleX, scaleY) * 0.92;
-        const buttonScale = Math.max(0.85, Math.min(1.08, scale));
-        document.documentElement.style.setProperty("--spin-button-scale", buttonScale.toFixed(3));
+        const btnScale = Math.max(0.85, Math.min(1.06, scale));
+        document.documentElement.style.setProperty("--spin-button-scale", btnScale.toFixed(3));
         machine.style.transformOrigin = "center center";
         machine.style.transform = `scale(${scale})`;
-        if (!Number.isFinite(scale) || scale <= 0) {
-            machine.style.transform = prevTransform || "";
-            document.documentElement.style.removeProperty("--spin-button-scale");
-        }
     }
 
     function renderMachines(count, withTransition = false) {
         const mount = () => {
-            machinesContainer.innerHTML = buildRowsHtml(count);
-            const rowEls = Array.from(machinesContainer.querySelectorAll(".slot-row"));
-            state.machines = rowEls.map((row) => initRow(row));
-            state.machines.forEach((m) => {
-                m.mainReels.forEach((reel) => {
-                    const reelDiv = reel.querySelector(".reel") || reel;
-                    reelDiv.classList.add("idle-mode");
+            els.machinesContainer.innerHTML = buildRowsHtml(count);
+            state.machines = Array.from(els.machinesContainer.querySelectorAll(".slot-row")).map((row) => {
+                const mainReels = Array.from(row.querySelectorAll(".main-reel"));
+                mainReels.forEach((r) => {
+                    fillReelStrip(r, MAIN_REPEAT, randomChar());
+                    r.classList.add("idle-mode");
                 });
+                return { root: row, frame: row.querySelector(".reel-frame-grid"), mainReels };
             });
             setTimeout(resizeMachine, 0);
         };
-
-        if (withTransition && machinesContainer) {
+        if (withTransition) {
             return new Promise((resolve) => {
-                machinesContainer.classList.add("machines-transition-out");
+                els.machinesContainer.classList.add("machines-transition-out");
                 setTimeout(() => {
                     mount();
-                    machinesContainer.classList.remove("machines-transition-out");
-                    machinesContainer.classList.add("machines-transition-in");
+                    els.machinesContainer.classList.remove("machines-transition-out");
+                    els.machinesContainer.classList.add("machines-transition-in");
                     setTimeout(() => {
-                        machinesContainer.classList.remove("machines-transition-in");
+                        els.machinesContainer.classList.remove("machines-transition-in");
                         resolve();
-                    }, 220);
-                }, 150);
+                    }, 200);
+                }, 140);
             });
         }
         mount();
@@ -1666,1424 +1204,1712 @@
 
     function resetMainReels() {
         state.machines.forEach((m) => {
-            m.mainReels.forEach((reel) => fillReelStrip(reel, MAIN_REPEAT, randomChar()));
+            m.frame?.classList.remove("is-locked-row");
+            m.mainReels.forEach((r) => fillReelStrip(r, MAIN_REPEAT, randomChar()));
         });
     }
 
     function ensureIdleSpin() {
         state.machines.forEach((m) => {
-            m.mainReels.forEach((reel) => {
-                const reelDiv = reel.querySelector(".reel") || reel;
-                reelDiv.classList.add("idle-mode");
-            });
+            m.frame?.classList.remove("is-locked-row");
+            m.mainReels.forEach((r) => r.classList.add("idle-mode"));
         });
     }
 
-    function pickWinners(count) {
-        const pool = getValidParticipants(getCurrentPrize());
-        return shuffleArray(pool).slice(0, count);
+    function snapMachinesToWinners(winners) {
+        state.machines.forEach((m, idx) => {
+            const w = winners[idx];
+            if (!w) return;
+            const chars = normalizeIdTo8(w.reelCode || w.id).split("");
+            m.mainReels.forEach((r, ri) => {
+                r.classList.remove("idle-mode");
+                fillReelStrip(r, MAIN_REPEAT, chars[ri] || "0");
+            });
+            m.frame?.classList.add("is-locked-row");
+        });
+    }
+
+    function clearSpinTimers() {
+        activeSpinTimers.forEach((t) => window.clearTimeout(t));
+        activeSpinTimers = [];
     }
 
     function getReelItemHeight(reelEl) {
         const item = reelEl.querySelector(".reel-item");
-        if (item && Number.isFinite(item.offsetHeight) && item.offsetHeight > 0) {
-            return Math.round(item.offsetHeight);
-        }
-        const win = reelEl.closest(".reel-window");
-        if (win && Number.isFinite(win.clientHeight) && win.clientHeight > 0) {
-            return Math.round(win.clientHeight);
-        }
+        if (item && item.offsetHeight > 0) return Math.round(item.offsetHeight);
         return MAIN_ITEM_HEIGHT;
     }
 
-    function normalizeReelIndices(indices) {
-        if (!Array.isArray(indices)) return [];
-        const set = new Set();
-        indices.forEach((i) => {
-            if (!Number.isFinite(i)) return;
-            const idx = Math.trunc(i);
-            if (idx >= 0 && idx < REEL_COUNT) set.add(idx);
-        });
-        return Array.from(set).sort((a, b) => a - b);
-    }
-
     async function spinReels(machine, targetChars, drawMode, reelIndices, options = {}) {
-        if (!machine || !machine.mainReels) return;
-        const indices = normalizeReelIndices(reelIndices);
+        if (!machine || activeSpinAborted) return;
+        const indices = reelIndices.filter((i) => i >= 0 && i < REEL_COUNT);
         if (!indices.length) return;
 
-        const speedMultRaw = Number(options?.speedMult);
-        const speedMult = Number.isFinite(speedMultRaw) ? Math.max(0.25, speedMultRaw) : 1;
-        const baseDurationRaw = Math.max(2000, state.spinDuration * 1000 - 3000);
-        const baseDuration = Math.max(120, Math.floor(baseDurationRaw / speedMult));
-
+        const speedMult = Number.isFinite(Number(options?.speedMult)) ? Math.max(0.25, Number(options.speedMult)) : 1;
+        const baseDuration = Math.max(120, Math.floor(Math.max(1800, state.spinDuration * 1000 - 2600) / speedMult));
         const isAllSync = drawMode === "all-sync";
-        const targetPositions = [];
-        const overshootPositions = [];
-        const durations = [];
-        const delays = [];
-        const reboundDurations = [];
-        const holdTimes = [];
-        const bounceStarts = [];
-        const settleOffsets = [];
-        const settleDurations = [];
-
-        const itemHeight = machine.mainReels[0] ? getReelItemHeight(machine.mainReels[0]) : MAIN_ITEM_HEIGHT;
-        const lastReelExtraTime = Math.floor(Math.random() * 500);
+        const itemHeight = getReelItemHeight(machine.mainReels[0]);
         const REEL_DELAY_MS = isAllSync ? 0 : Math.max(0, Math.floor(ANIM_CONFIG.REEL_DELAY_MS / speedMult));
 
-        const reelPromises = indices.map(async (reelIndex) => {
-            await new Promise((resolve) => setTimeout(resolve, 0));
+        const targetPos = [], overshootPos = [], durations = [], delays = [], reboundDur = [], holdTimes = [], bounceStarts = [], settleOffsets = [], settleDur = [];
+
+        indices.forEach((reelIndex) => {
             const reel = machine.mainReels[reelIndex];
-            if (!reel) return;
             const container = reel.querySelector(".reel-container");
-            const currentItem = container.lastElementChild;
-            const startChar = currentItem ? currentItem.textContent : randomChar();
-            const startCharIndex = CHAR_SET.indexOf(startChar);
-            const safeStartIndex = startCharIndex >= 0 ? startCharIndex : Math.floor(Math.random() * CHAR_SET.length);
-
-            const targetChar = targetChars[reelIndex] ?? "0";
-            const targetCharIndex = CHAR_SET.indexOf(targetChar);
-            const safeTargetIndex = targetCharIndex >= 0 ? targetCharIndex : 0;
-
+            const startChar = container.lastElementChild?.textContent || randomChar();
+            const safeStart = Math.max(0, CHAR_SET.indexOf(startChar));
+            const safeTarget = Math.max(0, CHAR_SET.indexOf(targetChars[reelIndex] ?? "0"));
             const currentCount = container.querySelectorAll(".reel-item").length;
 
-            let reelExtraTime = reelIndex * REEL_DELAY_MS;
+            let extra = reelIndex * REEL_DELAY_MS;
             if (!isAllSync) {
-                if (reelIndex === REEL_COUNT - 3) reelExtraTime += ANIM_CONFIG.REEL_EXTRA_END_3;
-                if (reelIndex === REEL_COUNT - 2) reelExtraTime += ANIM_CONFIG.REEL_EXTRA_END_2;
-                if (reelIndex === REEL_COUNT - 1) reelExtraTime += ANIM_CONFIG.REEL_EXTRA_END_1;
+                if (reelIndex === REEL_COUNT - 3) extra += ANIM_CONFIG.REEL_EXTRA_END_3;
+                if (reelIndex === REEL_COUNT - 2) extra += ANIM_CONFIG.REEL_EXTRA_END_2;
+                if (reelIndex === REEL_COUNT - 1) extra += ANIM_CONFIG.REEL_EXTRA_END_1 + ANIM_CONFIG.LAST_REEL_EXTRA_MS;
             }
-            let totalDuration = baseDuration + reelExtraTime;
-            if (reelIndex === REEL_COUNT - 1 && !isAllSync) {
-                totalDuration += lastReelExtraTime + ANIM_CONFIG.LAST_REEL_EXTRA_MS;
-            }
-            totalDuration = Math.max(60, Math.floor(totalDuration / speedMult));
-            durations[reelIndex] = totalDuration;
+            const totalDur = state.finale ? [4800,5300,5800,6300,6800,7300,7900,9380][reelIndex]
+                : Math.max(60, Math.floor(baseDuration + extra));
+            durations[reelIndex] = totalDur;
 
-            const minSpinLength = Math.max(20, Math.floor(totalDuration / ANIM_CONFIG.SPEED_FACTOR));
+            const minSpin = Math.max(18, Math.floor(totalDur / ANIM_CONFIG.SPEED_FACTOR));
             const LEN = CHAR_SET.length;
-            const delta = (safeTargetIndex - safeStartIndex + LEN) % LEN;
-            let spinLength = delta;
-            while (spinLength < minSpinLength) spinLength += LEN;
+            let spinLen = (safeTarget - safeStart + LEN) % LEN;
+            while (spinLen < minSpin) spinLen += LEN;
 
-            const fragment = document.createDocumentFragment();
-            for (let i = 1; i <= spinLength; i++) {
+            const frag = document.createDocumentFragment();
+            for (let i = 1; i <= spinLen; i++) {
                 const div = document.createElement("div");
-                div.className = i === spinLength ? "reel-item reel-target" : "reel-item";
-                div.textContent = CHAR_SET[(safeStartIndex + i) % LEN];
-                fragment.appendChild(div);
+                div.className = i === spinLen ? "reel-item reel-target" : "reel-item";
+                div.textContent = CHAR_SET[(safeStart + i) % LEN];
+                frag.appendChild(div);
             }
             for (let k = 1; k <= 4; k++) {
                 const div = document.createElement("div");
                 div.className = "reel-item reel-extra";
-                div.textContent = CHAR_SET[(safeTargetIndex + k) % LEN];
-                fragment.appendChild(div);
+                div.textContent = CHAR_SET[(safeTarget + k) % LEN];
+                frag.appendChild(div);
             }
+            reel.classList.remove("idle-mode");
+            void reel.offsetHeight;
+            container.appendChild(frag);
 
-            const reelDiv = reel.querySelector(".reel") || reel;
-            reelDiv.classList.remove("idle-mode");
-            void reelDiv.offsetHeight;
-            container.appendChild(fragment);
-
-            const finalPos = -((currentCount + spinLength - 1) * itemHeight);
-            targetPositions[reelIndex] = finalPos;
-            const overshoot = ANIM_CONFIG.OVERSHOOT_MIN + Math.random() * ANIM_CONFIG.OVERSHOOT_RANGE;
-            overshootPositions[reelIndex] = finalPos - overshoot * itemHeight;
+            const finalPos = -((currentCount + spinLen - 1) * itemHeight);
+            targetPos[reelIndex] = finalPos;
+            overshootPos[reelIndex] = finalPos - (ANIM_CONFIG.OVERSHOOT_MIN + Math.random() * ANIM_CONFIG.OVERSHOOT_RANGE) * itemHeight;
             delays[reelIndex] = Math.max(0, Math.floor(ANIM_CONFIG.DOM_START_DELAY_MS / speedMult));
 
-            let reboundDuration = ANIM_CONFIG.REBOUND_MIN_MS + Math.floor(Math.random() * ANIM_CONFIG.REBOUND_RANGE_MS);
-            if (reelIndex === REEL_COUNT - 2) reboundDuration = Math.floor(reboundDuration * ANIM_CONFIG.REBOUND_END_MULT_2);
-            if (reelIndex === REEL_COUNT - 1) reboundDuration = Math.floor(reboundDuration * ANIM_CONFIG.REBOUND_END_MULT_1);
-            reboundDurations[reelIndex] = Math.max(1, Math.floor(reboundDuration / speedMult));
+            let rDur = ANIM_CONFIG.REBOUND_MIN_MS + Math.floor(Math.random() * ANIM_CONFIG.REBOUND_RANGE_MS);
+            if (reelIndex === REEL_COUNT - 2) rDur = Math.floor(rDur * ANIM_CONFIG.REBOUND_END_MULT_2);
+            if (reelIndex === REEL_COUNT - 1) rDur = Math.floor(rDur * ANIM_CONFIG.REBOUND_END_MULT_1);
+            reboundDur[reelIndex] = Math.max(1, Math.floor(rDur / speedMult));
 
-            let holdTime = ANIM_CONFIG.HOLD_BASE - reelIndex * ANIM_CONFIG.HOLD_STEP + Math.floor(Math.random() * ANIM_CONFIG.HOLD_JITTER);
-            if (reelIndex >= REEL_COUNT - 2) holdTime -= ANIM_CONFIG.HOLD_END_REDUCTION;
-            holdTimes[reelIndex] = Math.max(ANIM_CONFIG.HOLD_MIN, Math.floor((holdTime * ANIM_CONFIG.HOLD_SCALE) / speedMult));
+            let hold = ANIM_CONFIG.HOLD_BASE - reelIndex * ANIM_CONFIG.HOLD_STEP + Math.floor(Math.random() * ANIM_CONFIG.HOLD_JITTER);
+            if (reelIndex >= REEL_COUNT - 2) hold -= ANIM_CONFIG.HOLD_END_REDUCTION;
+            holdTimes[reelIndex] = Math.max(ANIM_CONFIG.HOLD_MIN, Math.floor((hold * ANIM_CONFIG.HOLD_SCALE) / speedMult));
 
             settleOffsets[reelIndex] = (0.06 + Math.random() * 0.04) * itemHeight;
-            let settleDuration = ANIM_CONFIG.SETTLE_MIN_MS + Math.floor(Math.random() * ANIM_CONFIG.SETTLE_RANGE_MS);
-            if (reelIndex >= REEL_COUNT - 2) settleDuration = Math.floor(settleDuration * ANIM_CONFIG.SETTLE_END_MULT);
-            settleDurations[reelIndex] = Math.max(1, Math.floor((settleDuration * ANIM_CONFIG.FINAL_SETTLE_SPEED_MULT) / speedMult));
+            settleDur[reelIndex] = Math.max(1, Math.floor(((ANIM_CONFIG.SETTLE_MIN_MS + Math.random() * ANIM_CONFIG.SETTLE_RANGE_MS) * ANIM_CONFIG.FINAL_SETTLE_SPEED_MULT) / speedMult));
         });
 
-        await Promise.all(reelPromises);
-
-        let maxOvershootEndTime = 0;
-        indices.forEach((i) => {
-            const t = (delays[i] || 0) + (durations[i] || 0);
-            if (t > maxOvershootEndTime) maxOvershootEndTime = t;
-        });
-
+        let maxOvershootEnd = 0;
+        indices.forEach((i) => { maxOvershootEnd = Math.max(maxOvershootEnd, (delays[i] || 0) + (durations[i] || 0)); });
         const maxWait = Math.max(0, Math.floor(ANIM_CONFIG.MAX_WAIT_MS / speedMult));
         indices.forEach((i) => {
-            const overshootEnd = (delays[i] || 0) + (durations[i] || 0);
-            const minStart = overshootEnd + 20;
-            const targetStart = minStart + (holdTimes[i] || 0);
-            const latestStart = Math.max(minStart, maxOvershootEndTime - maxWait);
-            bounceStarts[i] = Math.min(targetStart, latestStart);
+            const overEnd = (delays[i] || 0) + (durations[i] || 0);
+            const minStart = overEnd + 20;
+            bounceStarts[i] = Math.min(minStart + (holdTimes[i] || 0), Math.max(minStart, maxOvershootEnd - maxWait));
         });
 
-        let maxEndTime = 0;
+        let maxEnd = 0;
         indices.forEach((reelIndex) => {
             const reel = machine.mainReels[reelIndex];
-            if (!reel) return;
             void reel.offsetHeight;
-
-            window.setTimeout(() => {
+            activeSpinTimers.push(window.setTimeout(() => {
                 reel.style.transition = `transform ${durations[reelIndex]}ms cubic-bezier(0.1, 0.85, 0.25, 1)`;
-                reel.style.transform = `translateY(${overshootPositions[reelIndex]}px)`;
-            }, delays[reelIndex]);
+                reel.style.transform = `translateY(${overshootPos[reelIndex]}px)`;
+            }, delays[reelIndex]));
 
-            window.setTimeout(() => {
-                reel.style.transition = `transform ${reboundDurations[reelIndex]}ms cubic-bezier(0.22, 0.9, 0.1, 1)`;
-                reel.style.transform = `translateY(${targetPositions[reelIndex] + settleOffsets[reelIndex]}px)`;
-                audioController.playRebound();
-            }, bounceStarts[reelIndex]);
+            activeSpinTimers.push(window.setTimeout(() => {
+                reel.style.transition = `transform ${reboundDur[reelIndex]}ms cubic-bezier(0.22, 0.9, 0.1, 1)`;
+                reel.style.transform = `translateY(${targetPos[reelIndex] + settleOffsets[reelIndex]}px)`;
+                audio?.playRebound({ isFinal: reelIndex === REEL_COUNT - 1 });
+            }, bounceStarts[reelIndex]));
 
-            const settleStart = bounceStarts[reelIndex] + reboundDurations[reelIndex];
-            window.setTimeout(() => {
-                reel.style.transition = `transform ${settleDurations[reelIndex]}ms cubic-bezier(0.2, 0.85, 0.3, 1)`;
-                reel.style.transform = `translateY(${targetPositions[reelIndex]}px)`;
-            }, settleStart);
-
-            const thisEndTime = settleStart + settleDurations[reelIndex];
-            if (thisEndTime > maxEndTime) maxEndTime = thisEndTime;
-        });
-
-        return new Promise((resolve) => window.setTimeout(resolve, maxEndTime + 200));
-    }
-
-    async function spinMachine(machine, winner, machineIndex, drawMode, options = {}) {
-        const targetChars = normalizeIdTo8(winner.id).split("");
-        return spinReels(machine, targetChars, drawMode, ALL_REEL_INDEXES, options);
-    }
-
-    function cleanupMachine(machine, winner) {
-        if (!machine || !machine.mainReels) return;
-        const targetChars = winner ? normalizeIdTo8(winner.id).split("") : null;
-        machine.mainReels.forEach((reel, reelIndex) => {
-            const firstChar = (targetChars ? targetChars[reelIndex] : "") || "0";
-            fillReelStrip(reel, MAIN_REPEAT, firstChar);
-            setTimeout(() => reel.classList.add("idle-mode"), 50);
-        });
-    }
-
-    // ====== 彩纸特效与中奖弹窗 ======
-    const PRIZE_EFFECTS = {
-        "特等奖": { type: "fireworks", colors: ["#ff0000", "#ffd700", "#ffffff"] },
-        "一等奖": { type: "schoolPride", colors: ["#ffd700", "#ffeb3b"] },
-        "二等奖": { type: "realistic", count: 200 },
-        "default": { type: "stars" }
-    };
-
-    function triggerConfetti(prizeName) {
-        if (typeof confetti === "undefined") return;
-        const matchedKey = Object.keys(PRIZE_EFFECTS).find((k) => k !== "default" && prizeName.includes(k));
-        const config = PRIZE_EFFECTS[matchedKey] || PRIZE_EFFECTS.default;
-        const duration = 2800;
-        const animationEnd = Date.now() + duration;
-
-        if (config.type === "fireworks") {
-            const interval = setInterval(() => {
-                const timeLeft = animationEnd - Date.now();
-                if (timeLeft <= 0) return clearInterval(interval);
-                confetti({
-                    startVelocity: 30,
-                    spread: 360,
-                    ticks: 60,
-                    zIndex: 2100,
-                    particleCount: 45 * (timeLeft / duration),
-                    origin: { x: Math.random(), y: Math.random() - 0.2 },
-                    colors: config.colors
-                });
-            }, 250);
-        } else if (config.type === "schoolPride") {
-            (function frame() {
-                confetti({ particleCount: 2, angle: 60, spread: 55, origin: { x: 0 }, colors: config.colors, zIndex: 2100 });
-                confetti({ particleCount: 2, angle: 120, spread: 55, origin: { x: 1 }, colors: config.colors, zIndex: 2100 });
-                if (Date.now() < animationEnd) requestAnimationFrame(frame);
-            })();
-        } else if (config.type === "realistic") {
-            const count = 200;
-            const defaults = { origin: { y: 0.7 }, zIndex: 2100 };
-            const fire = (ratio, opts) => confetti({ ...defaults, ...opts, particleCount: Math.floor(count * ratio) });
-            fire(0.25, { spread: 26, startVelocity: 55 });
-            fire(0.2, { spread: 60 });
-            fire(0.35, { spread: 100, decay: 0.91, scalar: 0.8 });
-            fire(0.1, { spread: 120, startVelocity: 25, decay: 0.92, scalar: 1.2 });
-            fire(0.1, { spread: 120, startVelocity: 45 });
-        } else {
-            const defaults = {
-                spread: 360,
-                ticks: 50,
-                gravity: 0,
-                decay: 0.94,
-                startVelocity: 30,
-                shapes: ["star"],
-                colors: ["FFE400", "FFBD00", "E89400", "FFCA6C", "FDFFB8"],
-                zIndex: 2100
-            };
-            const shoot = () => {
-                confetti({ ...defaults, particleCount: 40, scalar: 1.2, shapes: ["star"] });
-                confetti({ ...defaults, particleCount: 10, scalar: 0.75, shapes: ["circle"] });
-            };
-            setTimeout(shoot, 0);
-            setTimeout(shoot, 120);
-            setTimeout(shoot, 240);
-        }
-    }
-
-    function showWinnersModal(winners, prizeName) {
-        let container = document.getElementById("lottery-popup");
-        if (!container) {
-            container = document.createElement("div");
-            container.id = "lottery-popup";
-            container.className = "lottery-popup-container hidden";
-            container.innerHTML = `
-                <div class="lottery-popup" role="dialog" aria-modal="true">
-                    <div class="popup-header">
-                        <h2 class="award-name"></h2>
-                        <button class="close-btn-icon" type="button" aria-label="关闭">×</button>
-                    </div>
-                    <div class="popup-body"></div>
-                    <div class="popup-footer">
-                        <button class="popup-btn popup-btn-close" type="button">收下好运 (Esc)</button>
-                    </div>
-                </div>
-            `;
-            document.body.appendChild(container);
-            container.querySelector(".close-btn-icon").onclick = hideModal;
-            container.querySelector(".popup-btn-close").onclick = hideModal;
-            container.addEventListener("click", (e) => {
-                if (e.target === container) hideModal();
-            });
-        }
-
-        const awardNameEl = container.querySelector(".award-name");
-        const bodyEl = container.querySelector(".popup-body");
-        awardNameEl.textContent = `🏆 ${prizeName} 🏆`;
-        bodyEl.innerHTML = "";
-
-        const count = winners.length;
-        winners.forEach((w, idx) => {
-            const card = document.createElement("div");
-            card.className = "winner-card-new";
-            card.style.animationDelay = `${idx * 65}ms`;
-
-            const nameDiv = document.createElement("div");
-            nameDiv.className = "winner-name-new";
-            nameDiv.textContent = w.name;
-            nameDiv.dataset.nameLength = String(w.name?.length ?? 0);
-
-            const idDiv = document.createElement("div");
-            idDiv.className = "winner-id-new";
-            idDiv.textContent = w.id;
-
-            card.appendChild(nameDiv);
-            card.appendChild(idDiv);
-            bodyEl.appendChild(card);
-        });
-
-        container.classList.remove("hidden");
-        requestAnimationFrame(() => {
-            const width = bodyEl.clientWidth;
-            const height = bodyEl.clientHeight;
-            const ratio = width > 0 && height > 0 ? width / height : 1;
-            let cols = Math.ceil(Math.sqrt(count * ratio));
-            cols = Math.max(1, Math.min(count, cols));
-            const rows = Math.max(1, Math.ceil(count / cols));
-            bodyEl.style.setProperty("--popup-cols", String(cols));
-            bodyEl.style.setProperty("--popup-rows", String(rows));
-
-            const sampleCard = bodyEl.querySelector(".winner-card-new");
-            if (sampleCard) {
-                const cw = sampleCard.clientWidth;
-                const ch = sampleCard.clientHeight;
-                if (cw > 0 && ch > 0) {
-                    const nameSize = Math.max(16, Math.min(Math.floor(ch * 0.36), Math.floor(cw * 0.18)));
-                    const idSize = Math.max(12, Math.min(Math.floor(ch * 0.2), Math.floor(cw * 0.12)));
-                    bodyEl.style.setProperty("--popup-name-size", `${nameSize}px`);
-                    bodyEl.style.setProperty("--popup-id-size", `${idSize}px`);
+            const settleStart = bounceStarts[reelIndex] + reboundDur[reelIndex];
+            activeSpinTimers.push(window.setTimeout(() => {
+                reel.style.transition = `transform ${settleDur[reelIndex]}ms cubic-bezier(0.2, 0.85, 0.3, 1)`;
+                reel.style.transform = `translateY(${targetPos[reelIndex]}px)`;
+                if (reelIndex === REEL_COUNT - 1) {
+                    machine.frame?.classList.add("is-locked-row");
                 }
-            }
+            }, settleStart));
+
+            maxEnd = Math.max(maxEnd, settleStart + settleDur[reelIndex]);
         });
 
-        triggerConfetti(prizeName);
+        return new Promise((resolve) => {
+            spinWaiters.add(resolve);
+            activeSpinTimers.push(window.setTimeout(() => {
+                spinWaiters.delete(resolve);
+                resolve();
+            }, maxEnd + 160));
+        });
     }
 
-    function hideModal() {
-        const popup = document.getElementById("lottery-popup");
-        if (popup) popup.classList.add("hidden");
-    }
+    // ====== 先落盘再揭晓（正式场原子提交 + 幂等恢复） ======
+    async function preCommitRound(prize, winners, elig) {
+        if (state.mode === "live") {
+            if (!live.owns || liveError) throw new Error("正式场暂停，请先核对本轮");
+            const result = await live.send("draw",{prizeId:prize.id});
+            adoptLive(result);
+            winners.splice(0, winners.length, ...result.activeRound.winners);
+            return result.activeRound;
+        }
+        const roundId = makeId("reh");
+        const now = Date.now();
+        const ruleSummary = buildPublicRuleSummary(prize, elig);
+        const seats = winners.map((w, seatIndex) => ({
+            seatIndex,
+            winner: {
+                id: String(w.id),
+                name: String(w.name),
+                department: String(w.department || ""),
+                group: w.group ?? 0,
+                reelCode: w.reelCode || normalizeIdTo8(w.id),
+                phoneMasked: w.phoneMasked || ""
+            },
+            status: "pending",
+            redrawHistory: []
+        }));
 
-    function isWinnerPopupOpen() {
-        const popup = document.getElementById("lottery-popup");
-        return !!popup && !popup.classList.contains("hidden");
+        const roundObj = {
+            roundId,
+            timestamp: now,
+            mode: state.mode,
+            prizeId: prize.id,
+            prizeName: prize.name,
+            isGrand: !!prize.isGrand,
+            allowRepeatWinner: !!state.allowRepeatWinner,
+            rosterVersion: state.rosterVersion,
+            validPoolCount: elig.pool.length,
+            ruleSummary,
+            seats
+        };
+
+        // 落盘后更新本地账目与状态（幂等防重）
+        state.activeRound = roundObj;
+        prize.issuedCount = (prize.issuedCount || 0) + winners.length;
+        prize.count = Math.max(0, prize.totalCount - prize.issuedCount);
+
+        state.history.push({
+            id: roundId,
+            type: "draw",
+            timestamp: now,
+            mode: state.mode,
+            prizeId: prize.id,
+            prizeName: prize.name,
+            winners: seats.map((s) => s.winner),
+            winnerCount: winners.length,
+            validPoolCount: elig.pool.length,
+            ruleSummary,
+            allowRepeatWinner: !!state.allowRepeatWinner,
+            undone: false
+        });
+
+        seats.forEach((s) => {
+            state.winners.push({
+                winner: s.winner,
+                prizeName: prize.name,
+                prizeId: prize.id,
+                drawId: roundId,
+                seatIndex: s.seatIndex,
+                timestamp: now
+            });
+        });
+
+        saveCurrentBundle();
+        return roundObj;
     }
 
     // ====== 抽奖主流程 ======
     function startContinuousSpin() {
-        if (state.isSpinning || state.isContinuousSpinning) return;
+        if (locked() || live.blocked || invalidRoster || loadingRoster || liveError || !initialized) return;
+        if (restoredLegacy) return showToast("历史进度已恢复，请先核对并开启正式场，或清空后重新彩排","warning");
+        if (director?.cue || director?.paused || director?.replay) return showToast("请先在导播台结束过场、暂停或重播","warning");
         const prize = getCurrentPrize();
         if (!prize || prize.count <= 0) return;
-
-        const validPool = getValidParticipants(prize);
-        if (validPool.length === 0) {
-            showToast("当前奖项无符合条件的可参与人员（可能已被排除名单过滤）", "warning", 3500);
+        const elig = getEligibility(prize);
+        if (!elig.pool.length || (live.book && elig.pool.length < Math.min(prize.drawCount,prize.count))) {
+            showToast("当前奖项有效奖池不足，无法开抽", "warning");
             return;
         }
-
-        const count = Math.min(state.machineCount, prize.count, validPool.length);
-        if (count <= 0) return;
-
+        const count = Math.min(state.machineCount, prize.count, elig.pool.length);
         if (count !== state.machines.length) {
             state.machineCount = count;
-            if (machineCountInput) machineCountInput.value = String(count);
-            renderMachines(count, true).then(() => {
-                resetMainReels();
-                ensureIdleSpin();
-            });
+            if (els.machineCountInput) els.machineCountInput.value = String(count);
+            renderMachines(count); resetMainReels(); ensureIdleSpin();
         } else {
             resetMainReels();
             ensureIdleSpin();
         }
-
+        state.finale = false;
         state.isContinuousSpinning = true;
+        state.phase = "spinning";
         stepDrawState = null;
-        updateButtonStatus();
-        audioController.playLever();
-        audioController.playSpin();
+        activeSpinAborted = false;
+        updateStatus();
+        audio?.playLever();
+        audio?.playSpin();
     }
 
     async function stopContinuousAndDraw(options = {}) {
         if (!state.isContinuousSpinning || state.isSpinning) return;
         state.isContinuousSpinning = false;
         stepDrawState = null;
-        await startDraw(options);
+        await executeDraw(options);
     }
 
-    async function startDraw(options = {}) {
-        if (state.isSpinning) return;
+    async function executeDraw(options = {}) {
+        if (state.blackout || state.isSpinning || live.blocked || liveError) return;
         const prize = getCurrentPrize();
         if (!prize || prize.count <= 0) return;
-
-        const validPool = getValidParticipants(prize);
-        if (validPool.length === 0) {
-            showToast("当前奖项无符合条件的可参与人员", "warning", 3500);
+        const elig = getEligibility(prize);
+        if (!elig.pool.length) {
+            showToast("当前奖项有效奖池为空", "warning");
             return;
         }
-
-        const count = Math.min(state.machineCount, prize.count, validPool.length);
-        if (count <= 0) return;
-
+        const count = Math.min(state.machineCount, prize.count, elig.pool.length);
         if (count !== state.machines.length) {
             state.machineCount = count;
-            if (machineCountInput) machineCountInput.value = String(count);
+            if (els.machineCountInput) els.machineCountInput.value = String(count);
             await renderMachines(count, true);
         }
 
-        if (state.drawMode !== "row-sequence") {
-            state.machines.forEach((m) => {
-                m.mainReels.forEach((reel) => {
-                    const reelDiv = reel.querySelector(".reel") || reel;
-                    reelDiv.classList.remove("idle-mode");
-                    void reelDiv.offsetHeight;
-                });
-            });
+        const winners = state.mode === "live" ? [] : shuffleArray(elig.pool).slice(0, count);
+        let roundObj;
+        try {
+            roundObj = await preCommitRound(prize, winners, elig);
+        } catch (err) {
+            showToast(err.message || "本轮提交失败", "error", 4500);
+            state.phase = "idle";
+            audio?.stopSpin(true);
+            updateStatus();
+            return;
         }
 
         state.isSpinning = true;
-        updateButtonStatus();
-        audioController.playLever();
-        audioController.playSpin();
+        state.phase = "spinning";
+        activeSpinAborted = false;
+        updateStatus();
+        audio?.playSpin();
 
-        const winners = pickWinners(count);
-        const speedMult = Number.isFinite(options?.speedMult) ? options.speedMult : 1;
+        const speedMult = director?.rush ? FAST_STOP_SPEED_MULT : (Number.isFinite(options?.speedMult) ? options.speedMult : 1);
+        state.finale = !!prize.isGrand && winners.length === 1 && speedMult === 1;
+        if (state.finale) {
+            broadcastStage("最后一份幸运");
+            audio?.setRevealDuck(true);
+            audio?.playSynthRatchet(155, .55);
+            activeSpinTimers.push(setTimeout(()=>{audio?.stopSpin(true);audio?.setRevealDuck(true);},8450));
+            activeSpinTimers.push(setTimeout(()=>audio?.playRebound({isFinal:true,force:true}),9550));
+        }
+        const targetList = winners.map((w) => normalizeIdTo8(w.reelCode || w.id).split(""));
 
         if (state.drawMode === "row-sequence") {
-            for (let i = 0; i < winners.length; i += 1) {
-                await spinMachine(state.machines[i], winners[i], i, state.drawMode, { speedMult });
+            for (let i = 0; i < winners.length; i++) {
+                if (activeSpinAborted) break;
+                setStepFeedback(`正在揭晓第 ${i + 1} / ${winners.length} 位幸运儿...`);
+                await spinReels(state.machines[i], targetList[i], state.drawMode, ALL_REEL_INDEXES, { speedMult });
             }
         } else {
+            setStepFeedback(`正在同时揭晓 ${winners.length} 位幸运儿...`);
             await Promise.all(
-                winners.map((w, idx) => spinMachine(state.machines[idx], w, idx, state.drawMode, { speedMult }))
+                winners.map((w, idx) => spinReels(state.machines[idx], targetList[idx], state.drawMode, ALL_REEL_INDEXES, { speedMult }))
             );
         }
 
-        audioController.stopSpin();
-        audioController.playWin();
-        finalizeDraw(prize, winners);
+        if (!activeSpinAborted && state.activeRound === roundObj) enterAwardingPhase(roundObj);
     }
 
-    function finalizeDraw(prize, winners) {
-        const now = Date.now();
-        if (!state.allowRepeatWinner) {
-            const winnerIds = new Set(winners.map((w) => String(w.id)));
-            state.participants = state.participants.filter((p) => !winnerIds.has(String(p.id)));
+    // ⚡ 催场直出（Q 键 / 按钮）：1 秒内收音并直接展示已落盘结果
+    function triggerQuickReveal() {
+        if (state.blackout || live.blocked || (!state.activeRound && !stepDrawState)) return;
+        activeSpinAborted = true;
+        clearSpinTimers();
+        for (const resolve of spinWaiters) resolve();
+        spinWaiters.clear();
+        const roundObj = state.activeRound || stepDrawState?.roundObj;
+        stepDrawState = null;
+        if (roundObj) {
+            snapMachinesToWinners(roundObj.seats.map((s) => s.winner));
+            enterAwardingPhase(roundObj);
+            showToast("⚡ 已按催场直出显示本轮已落盘结果", "info", 1800);
         }
-        prize.count = Math.max(0, prize.count - winners.length);
+    }
 
-        const drawId = makeHistoryId("draw");
-        state.history.push({
-            id: drawId,
-            type: "draw",
-            timestamp: now,
-            prizeId: prize.id,
-            prizeName: prize.name,
-            winners: winners.map((w) => ({
-                id: String(w.id ?? "").trim(),
-                name: String(w.name ?? "").trim(),
-                group: w.group ?? 0
-            })),
-            winnerCount: winners.length,
-            allowRepeatWinner: !!state.allowRepeatWinner,
-            undone: false
-        });
+    // 连续点按逐位/逐行模式（含即时进度回执 + 预落盘）
+    async function handleStepDrawPress() {
+        if (stepDrawBusy) {
+            setStepFeedback("⏳ 当前位正在落锁，请稍候半拍再按");
+            return;
+        }
+        stepDrawBusy = true;
+        try {
+            if (!stepDrawState) {
+                const prize = getCurrentPrize();
+                const elig = getEligibility(prize);
+                const count = Math.min(state.machineCount, prize.count, elig.pool.length);
+                const winners = state.mode === "live" ? [] : shuffleArray(elig.pool).slice(0, count);
+                const roundObj = await preCommitRound(prize, winners, elig);
+                stepDrawState = {
+                    roundObj,
+                    winners,
+                    targets: winners.map((w) => normalizeIdTo8(w.reelCode || w.id).split("")),
+                    mode: state.drawMode,
+                    rowIndex: 0,
+                    colIndex: 0,
+                    reelIndex: 0
+                };
+                updateStatus();
+            }
 
-        winners.forEach((w) => {
-            state.winners.push({
-                winner: w,
-                prizeName: prize.name,
-                prizeId: prize.id,
-                drawId,
-                timestamp: now
-            });
-        });
+            const s = stepDrawState;
+            if (s.mode === "row-sequence") {
+                setStepFeedback(`✓ 已接收 · 正在停第 ${s.rowIndex + 1} 人 / 第 ${s.reelIndex + 1} 位`);
+                await spinReels(state.machines[s.rowIndex], s.targets[s.rowIndex], s.mode, [s.reelIndex], { speedMult: FAST_STOP_SPEED_MULT });
+                s.reelIndex += 1;
+                if (s.reelIndex >= REEL_COUNT) { s.reelIndex = 0; s.rowIndex += 1; }
+                if (s.rowIndex >= s.winners.length) {
+                    const r = s.roundObj;
+                    stepDrawState = null;
+                    enterAwardingPhase(r);
+                } else {
+                    setStepFeedback(`就绪 · 下一次按键将停第 ${s.rowIndex + 1} 人 / 第 ${s.reelIndex + 1} 位`);
+                }
+            } else if (s.mode === "multi-stagger") {
+                setStepFeedback(`✓ 已接收 · 正在停第 ${s.colIndex + 1} / ${REEL_COUNT} 列`);
+                await Promise.all(state.machines.map((m, idx) => spinReels(m, s.targets[idx], s.mode, [s.colIndex], { speedMult: FAST_STOP_SPEED_MULT })));
+                s.colIndex += 1;
+                if (s.colIndex >= REEL_COUNT) {
+                    const r = s.roundObj;
+                    stepDrawState = null;
+                    enterAwardingPhase(r);
+                } else {
+                    setStepFeedback(`就绪 · 下一次按键将停第 ${s.colIndex + 1} / ${REEL_COUNT} 列`);
+                }
+            } else {
+                setStepFeedback(`✓ 已接收 · 正在定格第 ${s.rowIndex + 1} / ${s.winners.length} 行`);
+                await spinReels(state.machines[s.rowIndex], s.targets[s.rowIndex], s.mode, ALL_REEL_INDEXES, { speedMult: FAST_STOP_SPEED_MULT });
+                s.rowIndex += 1;
+                if (s.rowIndex >= s.winners.length) {
+                    const r = s.roundObj;
+                    stepDrawState = null;
+                    enterAwardingPhase(r);
+                } else {
+                    setStepFeedback(`就绪 · 下一次按键将定格第 ${s.rowIndex + 1} / ${s.winners.length} 行`);
+                }
+            }
+        } catch (err) {
+            showToast(err.message || "点按提交失败", "error");
+        } finally {
+            stepDrawBusy = false;
+        }
+    }
 
-        saveState();
-        saveParticipants();
-        saveWinners();
-        saveHistory();
+    // ====== 揭晓与请上台领奖阶段（支持特等奖全屏卡 + 缺席单席补抽） ======
+    function enterAwardingPhase(roundObj) {
+        if (!roundObj || state.phase === "awarding" || state.activeRound !== roundObj) return;
+        state.isSpinning = false;
+        state.isContinuousSpinning = false;
+        state.phase = "awarding";
+        state.finale = false;
+        clearSpinTimers();
+        state.activeRound = roundObj;
+        setStepFeedback("");
+
+        audio?.stopSpin(true);
+        audio?.playWin(!!roundObj.isGrand);
+
+        renderAwardingModal(roundObj);
         renderWinnersUI();
         renderHistoryUI();
         renderPrizeList();
-
-        showWinnersModal(winners, prize.name);
-        state.machines.forEach((m, idx) => cleanupMachine(m, winners[idx]));
-
-        state.isSpinning = false;
-        state.isContinuousSpinning = false;
         updateStatus();
+        fireConfetti(!!roundObj.isGrand);
     }
 
-    // 连续点按逐位/逐行模式
-    async function ensureStepDrawState() {
-        if (stepDrawState) return stepDrawState;
-        const prize = getCurrentPrize();
-        if (!prize || prize.count <= 0) return null;
-        const validPool = getValidParticipants(prize);
-        if (validPool.length === 0) {
-            showToast("当前奖项无符合条件的可参与人员", "warning");
-            return null;
+    function renderAwardingModal(roundObj) {
+        if (!els.awardingOverlay || !roundObj) return;
+        const seats = roundObj.seats || [];
+        const isGrand = !!roundObj.isGrand && seats.length === 1;
+        els.awardingCard.classList.toggle("is-grand-popup", isGrand);
+        els.awardingTitle.textContent = isGrand
+            ? `👑 ${roundObj.prizeName} 👑`
+            : `🏆 ${roundObj.prizeName} · 请上台领奖 🏆`;
+        els.awardingSubbar.textContent = isGrand
+            ? "特等奖全屏留屏中 · 留足合影时间，导播确认后再推进下一轮"
+            : "导播可逐人标记到场 / 代领 / 缺席；缺席席位支持单席补抽，其余席位不受影响";
+
+        const peerWinners = seats.map((s) => s.winner);
+        els.awardingBody.innerHTML = "";
+
+        seats.forEach((seat) => {
+            const disp = formatDisplay(seat.winner, peerWinners);
+            const card = document.createElement("div");
+            card.className = `award-seat-card status-${seat.status || "pending"}`;
+            if (isGrand) card.classList.add("is-grand-seat");
+
+            const nameEl = document.createElement("div");
+            nameEl.className = "award-seat-name";
+            nameEl.textContent = disp.name;
+
+            const subEl = document.createElement("div");
+            subEl.className = "award-seat-sub";
+            subEl.textContent = [disp.subtitle || seat.winner.department, seat.winner.reelCode].filter(Boolean).join(" · ");
+
+            const ctrl = document.createElement("div");
+            ctrl.className = "seat-controls";
+            [["present", "✓ 已到"], ["proxy", "↗ 代领"], ["absent", "✕ 缺席"],["waived","放弃"]].forEach(([st, label]) => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = `seat-pill-btn${seat.status === st ? " is-active" : ""}`;
+                btn.dataset.status = st;
+                btn.textContent = label;
+                btn.disabled = live.blocked || ["verified","claimed","waived"].includes(seat.status);
+                btn.onclick = () => updateSeatStatus(roundObj, seat.seatIndex, st);
+                ctrl.appendChild(btn);
+            });
+
+            card.append(nameEl, subEl, ctrl);
+
+            if (["absent","waived"].includes(seat.status)) {
+                const redrawBtn = document.createElement("button");
+                redrawBtn.type = "button";
+                redrawBtn.className = "seat-redraw-btn";
+                redrawBtn.textContent = "🔄 单席补抽";
+                redrawBtn.onclick = () => performSingleSeatRedraw(roundObj, seat.seatIndex);
+                card.appendChild(redrawBtn);
+            }
+
+            els.awardingBody.appendChild(card);
+        });
+
+        els.awardingOverlay.classList.remove("hidden");
+    }
+
+    async function updateSeatStatus(roundObj, seatIndex, status) {
+        const seat = roundObj.seats.find((s) => s.seatIndex === seatIndex);
+        if (!seat) return;
+        if (status==="waived" && !await showConfirm("确认放弃","此席位将记录为放弃，之后可单席补抽。")) return;
+        if (state.mode === "live") {
+            if (seat.status !== status) await command("seat", {roundId:roundObj.roundId, seatIndex, statusValue:status});
+            return;
         }
-        const count = Math.min(state.machineCount, prize.count, validPool.length);
-        if (count <= 0) return null;
-        if (count !== state.machines.length) {
-            state.machineCount = count;
-            if (machineCountInput) machineCountInput.value = String(count);
-            await renderMachines(count, true);
+        seat.status = status;
+        saveCurrentBundle();
+        renderAwardingModal(roundObj);
+        broadcastStage();
+    }
+
+    async function performSingleSeatRedraw(roundObj, seatIndex) {
+        if (state.mode === "live") {
+            if (await showConfirm("缺席补抽","只替换本席，保留原中奖记录和其他席位。", {okText:"确认补抽"})) {
+                await command("redraw", {roundId:roundObj.roundId, seatIndex, reason:roundObj.seats[seatIndex].status==="waived"?"主动放弃":"现场缺席"});
+            }
+            return;
         }
-        const winners = pickWinners(count);
-        const targets = winners.map((w) => normalizeIdTo8(w.id).split(""));
-        stepDrawState = {
-            prize,
-            winners,
-            targets,
-            mode: state.drawMode,
-            rowIndex: 0,
-            colIndex: 0,
-            reelIndex: 0
+        const prize = prizes.find((p) => String(p.id) === String(roundObj.prizeId)) || getCurrentPrize();
+        const elig = getEligibility(prize);
+        if (!elig.pool.length) {
+            showToast("奖池已无可用候选人，无法补抽", "error");
+            return;
+        }
+        const skip = new Set(roundObj.seats.flatMap(s=>[s.winner.id,...s.redrawHistory.map(h=>h.previousWinner.id)]));
+        const replacement = shuffleArray(elig.pool.filter(w=>!skip.has(w.id)))[0];
+        if (!replacement) return showToast("无可用替补","warning");
+        const seat = roundObj.seats.find((s) => s.seatIndex === seatIndex);
+        if (!seat) return;
+
+        const prevWinner = seat.winner;
+        const cleanRep = {
+            id: String(replacement.id),
+            name: String(replacement.name),
+            department: String(replacement.department || ""),
+            group: replacement.group ?? 0,
+            reelCode: replacement.reelCode || normalizeIdTo8(replacement.id),
+            phoneMasked: replacement.phoneMasked || ""
         };
-        return stepDrawState;
-    }
 
-    async function stopStepByMode(speedMult) {
-        const stepState = await ensureStepDrawState();
-        if (!stepState) return;
-        const { winners, targets } = stepState;
+        // 只替换该席位，其他席位和净发放人数保持不变！
+        seat.redrawHistory = seat.redrawHistory || [];
+        seat.redrawHistory.push({ replacedAt: Date.now(), reason: "缺席单席补抽", previousWinner: prevWinner });
+        seat.winner = cleanRep;
+        seat.status = "pending";
 
-        if (stepState.mode === "row-sequence") {
-            const rowIndex = stepState.rowIndex;
-            if (rowIndex >= winners.length) return;
-            await spinReels(state.machines[rowIndex], targets[rowIndex], stepState.mode, [stepState.reelIndex], { speedMult });
-            stepState.reelIndex += 1;
-            if (stepState.reelIndex >= REEL_COUNT) {
-                stepState.reelIndex = 0;
-                stepState.rowIndex += 1;
-            }
-            if (stepState.rowIndex >= winners.length) {
-                audioController.stopSpin();
-                audioController.playWin();
-                finalizeDraw(stepState.prize, winners);
-                stepDrawState = null;
-            }
-            return;
+        const wIdx = state.winners.findIndex((w) => w.drawId === roundObj.roundId && w.seatIndex === seatIndex);
+        if (wIdx >= 0) {
+            state.winners[wIdx] = { ...state.winners[wIdx], winner: cleanRep, timestamp: Date.now() };
         }
-
-        if (stepState.mode === "multi-stagger") {
-            const colIndex = stepState.colIndex;
-            if (colIndex >= REEL_COUNT) return;
-            await Promise.all(state.machines.map((m, idx) => spinReels(m, targets[idx], stepState.mode, [colIndex], { speedMult })));
-            stepState.colIndex += 1;
-            if (stepState.colIndex >= REEL_COUNT) {
-                audioController.stopSpin();
-                audioController.playWin();
-                finalizeDraw(stepState.prize, winners);
-                stepDrawState = null;
-            }
-            return;
-        }
-
-        const rowIndex = stepState.rowIndex;
-        if (rowIndex >= winners.length) return;
-        await spinReels(state.machines[rowIndex], targets[rowIndex], stepState.mode, ALL_REEL_INDEXES, { speedMult });
-        stepState.rowIndex += 1;
-        if (stepState.rowIndex >= winners.length) {
-            audioController.stopSpin();
-            audioController.playWin();
-            finalizeDraw(stepState.prize, winners);
-            stepDrawState = null;
-        }
-    }
-
-    // ====== 侧边栏与 Tab 切换 ======
-    function switchSidebarTab(tabName) {
-        document.querySelectorAll(".sidebar-tab").forEach((btn) => {
-            const active = btn.dataset.tab === tabName;
-            btn.classList.toggle("is-active", active);
-            btn.setAttribute("aria-selected", active ? "true" : "false");
+        state.history.push({
+            id: makeId("redraw"),
+            type: "redraw",
+            timestamp: Date.now(),
+            mode: state.mode,
+            prizeId: roundObj.prizeId,
+            prizeName: roundObj.prizeName,
+            winners: [cleanRep],
+            winnerCount: 1,
+            note: `席位 #${seatIndex + 1} 缺席补抽（原：${prevWinner.name}）`
         });
-        document.querySelectorAll(".sidebar-panel").forEach((panel) => {
-            if (panel.dataset.panel === tabName) {
-                panel.removeAttribute("hidden");
-                panel.classList.add("is-active");
-            } else {
-                panel.setAttribute("hidden", "");
-                panel.classList.remove("is-active");
-            }
-        });
-        if (tabName === "system" && backendOnline) {
-            refreshBackupList();
-        }
-    }
 
-    function openSidebar(tabName) {
-        if (tabName) switchSidebarTab(tabName);
-        sidebar.classList.add("open");
-        sidebarBackdrop?.removeAttribute("hidden");
-    }
-
-    function closeSidebar() {
-        sidebar.classList.remove("open");
-        sidebarBackdrop?.setAttribute("hidden", "");
-    }
-
-    function setupSidebar() {
-        sidebarToggle?.addEventListener("click", (e) => {
-            e.stopPropagation();
-            if (sidebar.classList.contains("open")) closeSidebar();
-            else openSidebar();
-        });
-        sidebarClose?.addEventListener("click", closeSidebar);
-        sidebarBackdrop?.addEventListener("click", closeSidebar);
-
-        document.querySelectorAll(".sidebar-tab").forEach((btn) => {
-            btn.addEventListener("click", () => switchSidebarTab(btn.dataset.tab));
-        });
-    }
-
-    // ====== 演示名单与模板下载 ======
-    function loadSampleParticipants() {
-        const list =
-            backend && typeof backend.generateSampleParticipants === "function"
-                ? backend.generateSampleParticipants(40)
-                : Array.from({ length: 40 }, (_, i) => ({
-                      id: `2026${String(i + 1).padStart(4, "0")}`,
-                      name: `幸运伙伴${String(i + 1).padStart(2, "0")}`,
-                      group: i % 10 === 0 ? 3 : 0
-                  }));
-        state.participants = list;
-        applyNoRepeatFilter();
-        saveParticipants();
-        resetMainReels();
+        saveCurrentBundle();
+        audio?.playWin(false);
+        fireConfetti(false);
+        renderAwardingModal(roundObj);
+        renderWinnersUI();
+        renderHistoryUI();
         updateStatus();
-        if (fileNameDisplay) fileNameDisplay.textContent = `内置演示名单（${state.participants.length} 人）`;
-        showToast(`已加载 ${state.participants.length} 位演示参与者，随时可以开抽！`, "success");
+        showToast(`席位 #${seatIndex + 1} 已补抽：${cleanRep.name}`, "success");
     }
 
-    function downloadTemplateCsv() {
-        const csv =
-            backend && typeof backend.buildTemplateCsv === "function"
-                ? backend.buildTemplateCsv()
-                : "\uFEFF工号,姓名,人员分组\r\n20260001,张明远,0\r\n20260002,李思琪,0\r\n20260003,王嘉豪,1\r\n";
-        const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    async function finishAwardingPhase() {
+        if (state.blackout || live.blocked || state.phase !== "awarding") return;
+        state.photo = false;
+        el("photo-mode").textContent = "合影模式";
+        if (state.mode === "live") {
+            if (!await command("finish")) return;
+        }
+        els.awardingOverlay?.classList.add("hidden");
+        state.phase = "idle";
+        state.activeRound = null;
+        saveCurrentBundle();
+        resetMainReels();
+        ensureIdleSpin();
+        updateStatus();
+    }
+
+    function fireConfetti(isGrand) {
+        if (typeof confetti === "undefined") return;
+        const count = state.liteMode ? 35 : isGrand ? 160 : 80;
+        confetti({ particleCount: count, spread: isGrand ? 130 : 90, origin: { y: 0.65 }, zIndex: 2500 });
+    }
+
+    // ====== 彩排 -> 正式场一次性交接 ======
+    function configuration() {
+        const sequence=director?.order ?? prizes.map(p=>p.id);
+        return {participants:state.participants, rosterVersion:state.rosterVersion,
+            prizes:sequence.map(id=>prizes.find(p=>p.id===id)),
+            allowRepeatWinner:state.allowRepeatWinner, settings:buildSettingsSnapshot(),
+            invalid:invalidRoster || loadingRoster, sealed:el("sealed-mode").checked};
+    }
+
+    function syncBadge() {
+        els.syncStatusBadge.classList.toggle("is-online",backendOnline && !live.uncertain);
+        els.syncStatusText.textContent = live.uncertain ? "正在核对本轮" : !backendOnline ? "本机服务离线" :
+            live.book ? (live.owns?"主控":"只读")+" · 第 "+live.book.rev+" 版" : "本地服务已连接";
+    }
+
+    function adoptLive(book, boot=false) {
+        syncBadge();
+        const previous = getCurrentPrize()?.id;
+        const first = state.mode !== "live" || boot;
+        state.mode = "live";
+        state.liveLocked = true;
+        state.participants = book.participants;
+        state.winners = book.winners;
+        state.history = [...book.history,...(book.corrections || []).map(event=>{
+            const original = book.rounds.find(r=>r.roundId===event.roundId);
+            const people = [event.previousId,event.winnerId].map(id=>book.participants.find(p=>p.id===id)).filter(Boolean);
+            return {id:event.op, type:event.action, timestamp:event.timestamp, mode:"live",
+                prizeName:original?.prizeName, winners:people, winnerCount:event.action==="undo"?original?.seats.length:1,
+                note:(people.length?"原中奖人 → 替补 · ":"")+event.reason};
+        })];
+        state.rosterVersion = book.rosterVersion;
+        state.activeRound = book.activeRound;
+        rosterLabel = book.rosterVersion + " · 已锁定";
+        invalidRoster = restoredLegacy = false;
+        el("sealed-mode").checked = book.sealed;
+        if (first) applySettingsObject(book.settings);
+        localStorage.setItem("v5.official",book.session);
+        prizes = book.prizes;
+        const current = book.activeRound?.prizeId ?? (first ? prizes.find(p=>p.count)?.id : previous);
+        state.currentPrizeIndex = Math.max(0,prizes.findIndex(p=>p.id===current));
+        state.machineCount = book.activeRound?.seats.length || Math.min(getCurrentPrize().drawCount, getCurrentPrize().count || 1);
+    }
+
+    function renderBook(boot=false) {
+        if (!live.book) return;
+        adoptLive(live.book,boot);
+        state.isContinuousSpinning = state.isSpinning = false;
+        stepDrawState = null;
+        state.phase = state.activeRound ? "awarding" : "idle";
+        if (!state.activeRound) applyPrizeSettings(getCurrentPrize());
+        syncControlsFromState();
+        syncModeUI();
+        initPrizeSelector();
+        renderMachines(state.machineCount);
+        renderHistoryUI();
+        renderWinnersUI();
+        el("onboarding-overlay").hidden = true;
+        if (state.activeRound) {
+            snapMachinesToWinners(state.activeRound.seats.map(s=>s.winner));
+            renderAwardingModal(state.activeRound);
+        } else els.awardingOverlay.classList.add("hidden");
+        updateStatus();
+    }
+
+    async function command(action, data={}) {
+        if (live.busy || live.uncertain || (live.blocked && action !== "takeover")) return false;
+        try {
+            const result = await live.send(action,data);
+            liveError = false;
+            if (result) renderBook(action === "restore" || action === "takeover");
+            else if (action === "close") location.reload();
+            return true;
+        } catch (err) {
+            showToast(err.message,"error",4800);
+            updateStatus();
+            return false;
+        }
+    }
+
+    async function openLiveHandoffModal() {
+        if (locked() || live.book || loadingRoster) return;
+        els.handoffModal.hidden = false;
+        els.handoffConfirm.disabled = true;
+        els.handoffChecklist.textContent = "正在逐项核对…";
+        opening = null;
+        try {
+            if (!backendOnline) throw new Error("请启动 v5 本机服务后开启正式场");
+            const config = configuration();
+            if (restoredLegacy) config.sealed = false;
+            const report = await live.request("",{action:"check",config});
+            opening = {config,ackRisk:report.warnings.length>0};
+            const lines = [[state.customTitle,state.participants.length+" 人"],["名单",rosterLabel],
+                ["规则",config.allowRepeatWinner?"允许跨轮重复":"不可重复中奖"],
+                ["抽取方式",config.sealed?"开场先抽并封存，按节目揭晓":"逐轮现场抽取"],
+                ["合计",report.total+" 份"],...report.pools.map(p=>[p.name,p.count+" 份 / "+p.size+" 人"]),
+                ["名单和规则指纹",report.fingerprint.slice(0,16)],...report.warnings.map(w=>["风险",w])];
+            if (restoredLegacy) lines.push(["旧进度","接续 "+state.winners.length+" 个席位，旧轮次仅记为迁入"]);
+            els.handoffChecklist.innerHTML = lines.map(([a,b])=>'<div class="handoff-row"><span>'+safe(a)+'</span><strong>'+safe(b)+'</strong></div>').join("");
+            els.handoffConfirm.textContent = report.warnings.length ? "知晓风险并开场" : "确认开启正式场";
+            els.handoffConfirm.disabled = false;
+        } catch(err) { els.handoffChecklist.textContent = err.message; }
+    }
+
+    async function confirmLiveHandoff() {
+        if (!opening || locked() || live.book || invalidRoster || loadingRoster) return;
+        els.handoffConfirm.disabled = true;
+        if (restoredLegacy) opening.config.winners = state.winners;
+        if (await command(restoredLegacy ? "migrate" : "open",opening)) {
+            els.handoffModal.hidden = true;
+            closeSidebar();
+            showToast("正式场已锁定，备用控台只读","success");
+        } else els.handoffConfirm.disabled = false;
+    }
+
+    // ====== 中奖名单 & 历史记录 ======
+    function renderWinnersUI() {
+        if (!els.winnersList) return;
+        els.winnersList.innerHTML = "";
+        const prevFilter = els.winnersFilterSelect?.value || "";
+        const prizeNames = Array.from(new Set(state.winners.map((w) => w.prizeName).filter(Boolean)));
+        if (els.winnersFilterSelect) {
+            els.winnersFilterSelect.innerHTML = '<option value="">全部奖项</option>';
+            prizeNames.forEach((n) => {
+                const o = document.createElement("option");
+                o.value = n; o.textContent = n;
+                els.winnersFilterSelect.appendChild(o);
+            });
+            els.winnersFilterSelect.value = prizeNames.includes(prevFilter) ? prevFilter : "";
+            winnersFilterPrize = els.winnersFilterSelect.value;
+        }
+
+        if (els.winnersPageCount) els.winnersPageCount.textContent = `${state.winners.length} 人`;
+        if (!state.winners.length) {
+            els.winnersList.innerHTML = '<div class="empty-state"><div class="empty-state-icon">🎯</div><div class="empty-state-title">还没有中奖名单</div><div class="empty-state-desc">完成第一轮抽奖后，名单会按奖项分组展示在这里</div></div>';
+            return;
+        }
+
+        const q = winnersSearchQuery.trim().toLowerCase();
+        const filtered = state.winners.filter((rec) => {
+            if (winnersFilterPrize && rec.prizeName !== winnersFilterPrize) return false;
+            if (!q) return true;
+            const hay = `${rec.winner?.name || ""} ${rec.winner?.department || ""} ${rec.winner?.id || ""}`.toLowerCase();
+            return hay.includes(q);
+        });
+
+        const groups = new Map();
+        filtered.forEach((r) => {
+            const k = r.prizeName || "未分类";
+            if (!groups.has(k)) groups.set(k, []);
+            groups.get(k).push(r);
+        });
+
+        const allPeerWinners = state.winners.map((w) => w.winner);
+        groups.forEach((list, pName) => {
+            const group = document.createElement("div");
+            group.className = "prize-group";
+            group.innerHTML = `<div class="prize-group-title"><span>${safe(pName)}</span><span class="prize-group-count">${list.length} 人</span></div>`;
+            const content = document.createElement("div");
+            content.className = "prize-group-content";
+
+            [...list].reverse().forEach((rec) => {
+                const disp = formatDisplay(rec.winner, allPeerWinners);
+                const div = document.createElement("div");
+                div.className = "winner-card";
+                const b = document.createElement("b");
+                b.textContent = disp.name;
+                const small = document.createElement("small");
+                small.textContent = disp.subtitle || rec.winner.id;
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "winner-card-delete";
+                delBtn.textContent = "×";
+                delBtn.title = "移除此中奖者并回补名额";
+                delBtn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const ok = await showConfirm("移除中奖者", `确定移除「${rec.winner.name}」？奖项剩余名额将自动 +1。`, { okText: "移除", danger: true });
+                    if (ok) removeWinner(rec);
+                };
+                div.append(b, small);
+                if (state.mode !== "live") div.append(delBtn);
+                content.appendChild(div);
+            });
+            group.appendChild(content);
+            els.winnersList.appendChild(group);
+        });
+    }
+
+    function removeWinner(rec) {
+        const idx = state.winners.indexOf(rec);
+        if (idx < 0) return;
+        state.winners.splice(idx, 1);
+        reconcilePrizeAccounting();
+        state.history.push({
+            id: makeId("remove"),
+            type: "remove",
+            timestamp: Date.now(),
+            mode: state.mode,
+            prizeId: rec.prizeId,
+            prizeName: rec.prizeName,
+            winners: [rec.winner],
+            winnerCount: 1
+        });
+        saveCurrentBundle();
+        renderWinnersUI();
+        renderHistoryUI();
+        renderPrizeList();
+        updateStatus();
+        showToast(`已移除 ${rec.winner.name} 并回补名额`, "success");
+    }
+
+    function renderHistoryUI() {
+        if (!els.historyList) return;
+        els.historyList.innerHTML = "";
+        if (els.historyPageCount) els.historyPageCount.textContent = `${state.history.length} 条`;
+        if (!state.history.length) {
+            els.historyList.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📋</div><div class="empty-state-title">还没有抽奖历史</div><div class="empty-state-desc">每轮抽奖、单席补抽与撤销操作都会留存可追溯记录</div></div>';
+            return;
+        }
+        [...state.history].sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0)).forEach((entry) => {
+            const item = document.createElement("div");
+            item.className = "history-item";
+            const type = ["undo","remove","redraw"].includes(entry.type) ? entry.type : "draw";
+            const labelMap = { draw: "抽奖", undo: "撤销", remove: "移除", redraw: "补抽" };
+            const timeStr = new Date(entry.timestamp).toLocaleString("zh-CN", { hour12: false });
+            const names = (entry.winners || []).map((w) => `${w.name}${w.department ? `·${w.department}` : ""}（${w.id}）`).join("、");
+
+            item.innerHTML = `
+                <div class="history-header">
+                    <div class="history-meta">
+                        <div class="history-time">${timeStr} · ${entry.mode === "live" ? "正式场" : "彩排"} ${entry.ruleSummary ? `· ${safe(entry.ruleSummary)}` : ""}</div>
+                        <div class="history-title">
+                            <span class="history-type-pill history-type-${type === "redraw" ? "undo" : type}">${labelMap[type] || "记录"}</span>
+                            <span>${safe(entry.prizeName || "未知奖项")} · ${entry.winnerCount || entry.winners?.length || 0} 人</span>
+                        </div>
+                    </div>
+                    <div class="history-actions"></div>
+                </div>
+                <div class="history-winners">${safe(names || "无明细")}${entry.note ? `（${safe(entry.note)}）` : ""}</div>
+            `;
+            const actions = item.querySelector(".history-actions");
+            if (type === "draw") {
+                const btn = document.createElement("button");
+                btn.className = "history-undo-btn";
+                btn.textContent = entry.undone ? "已撤销" : "撤销本轮";
+                btn.disabled = !!entry.undone || live.blocked;
+                btn.onclick = () => undoDraw(entry.id);
+                actions.appendChild(btn);
+            }
+            els.historyList.appendChild(item);
+        });
+    }
+
+    async function undoDraw(entryId) {
+        if (state.isSpinning || state.phase === "awarding") return;
+        const entry = state.history.find((h) => h.id === entryId);
+        if (!entry || entry.type !== "draw" || entry.undone) return;
+        const ok = await showConfirm("撤销本轮抽奖", `确定撤销「${entry.prizeName}」本轮中奖记录？名额将自动回补。`, { okText: "确认撤销", danger: true });
+        if (!ok) return;
+
+        if (state.mode === "live") {
+            const reason = prompt("请输入撤销原因，将随原始记录保留")?.trim();
+            if (reason) await command("undo",{roundId:entryId, reason});
+            return;
+        }
+        const removed = state.winners.filter((w) => w.drawId === entryId).map((w) => w.winner);
+        state.winners = state.winners.filter((w) => w.drawId !== entryId);
+        entry.undone = true;
+        reconcilePrizeAccounting();
+        state.history.push({
+            id: makeId("undo"),
+            type: "undo",
+            timestamp: Date.now(),
+            mode: state.mode,
+            prizeId: entry.prizeId,
+            prizeName: entry.prizeName,
+            winners: removed,
+            winnerCount: removed.length,
+            refId: entry.id
+        });
+        saveCurrentBundle();
+        renderWinnersUI();
+        renderHistoryUI();
+        renderPrizeList();
+        updateStatus();
+        showToast("已撤销本轮并回补名额", "success");
+    }
+
+    // ====== 照片墙 ======
+    function stopPhotoWalls() {
+        ["photo-wall", "photo-wall-right"].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.style.display = "none";
+        });
+        ["left", "right"].forEach((k) => {
+            const w = state.photoWalls[k];
+            if (w?.anim) { try { w.anim.cancel(); } catch {} w.anim = null; }
+        });
+    }
+
+    async function setupPhotoWalls() {
+        if (state.liteMode || !state.photoWallEnabled) { stopPhotoWalls(); return; }
+        const urls = backend?.fetchPhotowall ? await backend.fetchPhotowall() : [];
+        if (!urls.length) { stopPhotoWalls(); return; }
+        ["photo-wall", "photo-wall-right"].forEach((id, idx) => {
+            const el = document.getElementById(id);
+            const track = el?.querySelector(".photo-wall-track");
+            if (!el || !track) return;
+            el.style.display = "block";
+            el.style.setProperty("--photo-wall-cols", state.photoWallCols || 3);
+            el.style.setProperty("--photo-wall-width", `${state.photoWallWidth || 23}vw`);
+            const grid = document.createElement("div");
+            grid.className = "photo-wall-grid";
+            const list = shuffleArray(urls);
+            for (let i = 0; i < Math.min(72, Math.max(36, list.length * 3)); i++) {
+                const tile = document.createElement("div");
+                tile.className = "photo-tile";
+                const img = document.createElement("img");
+                img.src = list[i % list.length];
+                img.loading = "lazy";
+                tile.appendChild(img);
+                grid.appendChild(tile);
+            }
+            track.replaceChildren(grid, grid.cloneNode(true));
+            const h = Math.max(600, grid.getBoundingClientRect().height || 1200);
+            const key = idx === 0 ? "left" : "right";
+            state.photoWalls[key].anim = track.animate(
+                [{ transform: "translate3d(0,0,0)" }, { transform: `translate3d(0,-${h}px,0)` }],
+                { duration: idx === 0 ? 32000 : 36000, iterations: Infinity, easing: "linear" }
+            );
+        });
+    }
+
+    // ====== 导出工具 ======
+    function downloadJson(obj, filename) {
+        const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
-        a.href = url;
-        a.download = "抽奖名单模板.csv";
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        showToast("已下载名单模板 CSV（可用 Excel 打开编辑）", "success");
     }
 
     function exportWinnersCsv() {
-        if (!state.winners || state.winners.length === 0) {
-            showToast("暂无中奖名单可导出", "warning");
-            return;
-        }
-        const rows = [["奖项", "工号", "姓名", "中奖时间"]];
+        if (!state.winners.length) { showToast("暂无中奖名单可导出", "warning"); return; }
+        const rows = [["奖项", "工号", "姓名", "部门", "中奖时间"]];
         state.winners.forEach((w) => {
-            const time = w.timestamp ? new Date(w.timestamp).toLocaleString("zh-CN", { hour12: false }) : "";
-            rows.push([w.prizeName || "", String(w.winner?.id ?? ""), String(w.winner?.name ?? ""), time]);
+            rows.push([
+                w.prizeName || "",
+                String(w.winner?.id ?? ""),
+                String(w.winner?.name ?? ""),
+                String(w.winner?.department ?? ""),
+                w.timestamp ? new Date(w.timestamp).toLocaleString("zh-CN", { hour12: false }) : ""
+            ]);
         });
-        const esc = (v) => {
-            const s = String(v ?? "");
-            return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        const esc = value => {
+            const v = String(value);
+            return '"' + (/^\s*[=+@-]/.test(v) ? "'" : "") + v.replace(/"/g,'""') + '"';
         };
         const csv = "\uFEFF" + rows.map((r) => r.map(esc).join(",")).join("\r\n");
         const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
-        a.href = url;
-        a.download = `winners_${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        a.href = url; a.download = `winners_${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.csv`;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
         URL.revokeObjectURL(url);
         showToast("中奖名单 CSV 已导出", "success");
     }
 
-    // ====== 服务端快照管理 ======
-    async function refreshBackupList() {
-        if (!backupListEl) return;
-        if (!backendOnline || !backend) {
-            backupListEl.innerHTML = '<div class="sidebar-hint">当前为纯静态离线模式，启动本地服务后自动启用服务端快照。</div>';
-            return;
+    async function savePrizeConfigFile(list) {
+        if (state.mode === "live") return false;
+        if (backend?.savePrizesToServer) {
+            const res = await backend.savePrizesToServer(list.map(p=>({...p,count:p.totalCount,issuedCount:0})));
+            return !!res?.savedToServer;
         }
-        const backups = await backend.listBackups();
-        backupListEl.innerHTML = "";
-        if (!backups.length) {
-            backupListEl.innerHTML = '<div class="sidebar-hint">暂无服务端快照，点击上方按钮即可创建。</div>';
-            return;
-        }
-        backups.slice(0, 12).forEach((b) => {
-            const row = document.createElement("div");
-            row.className = "backup-list-item";
-            const nameEl = document.createElement("div");
-            nameEl.className = "backup-list-item-name";
-            nameEl.textContent = b.name.replace(/^backup_/, "").replace(/\.json$/, "");
-            nameEl.title = `${b.name} (${b.updatedAt || ""})`;
+        return false;
+    }
 
-            const restoreBtn = document.createElement("button");
-            restoreBtn.type = "button";
-            restoreBtn.className = "prize-list-item-btn";
-            restoreBtn.textContent = "恢复";
-            restoreBtn.title = "恢复此快照";
-            restoreBtn.addEventListener("click", async () => {
-                const ok = await showConfirm("恢复服务端快照", `确认恢复快照「${b.name}」？\n当前页面状态将被覆盖。`, { okText: "确认恢复", danger: true });
-                if (!ok) return;
-                const data = await backend.loadBackup(b.name);
-                if (!data) {
-                    showToast("读取快照失败", "error");
+    async function loadPrizeConfigFromServer() {
+        try {
+            const res = await fetch(`./prizes.json?v=${Date.now()}`, { cache: "no-store" });
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data)) {
+                    prizes = data.map(normalizePrize).filter((p) => p.name);
+                    reconcilePrizeAccounting();
                     return;
                 }
-                let snapshot = data;
-                if (data.state && Array.isArray(data.prizes)) {
-                    const winners = Array.isArray(data.state.winners) ? data.state.winners : [];
-                    snapshot = { ...data.state, prizes: adjustPrizeCounts(data.prizes.map(normalizePrizeItem), winners, -1) };
-                }
-                const synced = await restoreSnapshot(snapshot);
-                showToast(synced ? `已恢复快照 ${b.name}` : "已在浏览器恢复快照，服务端同步未完成", synced ? "success" : "warning");
-            });
+            }
+        } catch {}
+        if (!prizes.length) {
+            prizes = [
+                normalizePrize({ id: 1, name: "三等奖", totalCount: 5, drawCount: 5, preset: "warmup" }, 0),
+                normalizePrize({ id: 2, name: "二等奖", totalCount: 3, drawCount: 3, preset: "standard" }, 1),
+                normalizePrize({ id: 3, name: "一等奖", totalCount: 1, drawCount: 1, preset: "standard" }, 2),
+                normalizePrize({ id: 4, name: "特等奖", totalCount: 1, drawCount: 1, preset: "finale", isGrand: true }, 3)
+            ];
+        }
+        reconcilePrizeAccounting();
+    }
 
-            row.appendChild(nameEl);
-            row.appendChild(restoreBtn);
-            backupListEl.appendChild(row);
+    // ====== 演示名单 & 模板 ======
+    function loadSampleParticipants() {
+        const list = backend?.generateSampleParticipants
+            ? backend.generateSampleParticipants(40)
+            : Array.from({ length: 40 }, (_, i) => ({
+                  id: `2026${String(i + 1).padStart(4, "0")}`,
+                  name: i === 1 ? "陈思远" : `幸运伙伴${i + 1}`,
+                  department: i % 2 === 0 ? "研发部" : "设计部",
+                  group: i % 10 === 0 ? 3 : 0,
+                  reelCode: `2026${String(i + 1).padStart(4, "0")}`
+              }));
+        if (locked() || state.mode === "live" || loadingRoster) return;
+        resetTrial();
+        rosterLabel = "内置演示名单 · 仅限彩排";
+        invalidRoster = false;
+        state.participants = list;
+        state.rosterVersion = `sample_${Date.now()}`;
+        els.collisionAlert?.setAttribute("hidden", "");
+        saveCurrentBundle();
+        resetMainReels();
+        updateStatus();
+        if (els.fileNameDisplay) els.fileNameDisplay.textContent = `内置演示名单（${list.length} 人，含同名部门示例）`;
+        showToast(`已加载 ${list.length} 位演示参与者`, "success");
+    }
+
+    // ====== 侧边栏与快照 ======
+    function switchSidebarTab(tabName) {
+        document.querySelectorAll(".sidebar-tab").forEach((b) => {
+            const active = b.dataset.tab === tabName;
+            b.classList.toggle("is-active", active);
+            b.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        document.querySelectorAll(".sidebar-panel").forEach((p) => {
+            if (p.dataset.panel === tabName) p.removeAttribute("hidden");
+            else p.setAttribute("hidden", "");
+        });
+        if (tabName === "system" && backendOnline) refreshBackupList();
+    }
+
+    function openSidebar(tab) {
+        if (tab) switchSidebarTab(tab);
+        els.sidebar?.classList.add("open");
+        els.sidebarBackdrop?.removeAttribute("hidden");
+    }
+
+    function closeSidebar() {
+        els.sidebar?.classList.remove("open");
+        els.sidebarBackdrop?.setAttribute("hidden", "");
+    }
+
+    async function refreshBackupList() {
+        if (!els.backupList) return;
+        if (!backendOnline || !backend?.listBackups) {
+            els.backupList.innerHTML = '<div class="sidebar-hint">启动本地服务后可管理服务端快照</div>';
+            return;
+        }
+        const list = await backend.listBackups();
+        els.backupList.innerHTML = "";
+        if (!list.length) {
+            els.backupList.innerHTML = '<div class="sidebar-hint">暂无快照</div>';
+            return;
+        }
+        list.slice(0, 10).forEach((b) => {
+            const row = document.createElement("div");
+            row.className = "backup-list-item";
+            const archived = b.name.startsWith("archive_");
+            const title = document.createElement("div");
+            title.className = "backup-list-item-name";
+            title.title = b.name;
+            title.textContent = (archived?"已归档 · ":"") + b.name.replace(/^(backup|archive)_/, "").replace(/\.json$/, "");
+            row.appendChild(title);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "prize-list-item-btn";
+            btn.disabled = !!live.book && (!archived || !live.owns);
+            btn.textContent = archived ? "导出复核" : "恢复";
+            btn.onclick = async () => {
+                const ok = await showConfirm(archived ? "导出归档记录" : "恢复服务端快照",
+                    archived ? "归档包含完整名单和结果，确认交由授权人员复核？" : `确认恢复「${b.name}」？`,
+                    {okText:archived ? "导出" : "恢复", danger:true});
+                if (!ok) return;
+                const data = await backend.loadBackup(b.name);
+                if (!data) return showToast("无法读取快照，请核对主控权限与本地服务","error");
+                if (archived) return downloadJson(data,b.name);
+                try { await importProgress(data); }
+                catch(e) { showToast(e.message,"error"); }
+            };
+            row.appendChild(btn);
+            els.backupList.appendChild(row);
         });
     }
 
-    async function restoreSnapshot(data) {
-        applyImportedSnapshot(data);
-        const [configSaved, stateSaved] = await Promise.all([
-            savePrizeConfigFile(),
-            backendOnline && backend.syncState(buildFullSnapshot)
-        ]);
-        return configSaved && stateSaved;
-    }
-
-    function applyImportedSnapshot(data) {
-        if (Array.isArray(data.prizes)) {
-            prizes = data.prizes.map(normalizePrizeItem).filter((p) => p.name);
-        }
-        if (Array.isArray(data.winners)) state.winners = data.winners;
-        if (Array.isArray(data.history)) state.history = data.history;
-        if (Array.isArray(data.participants)) state.participants = data.participants;
-        if (data.settings) applySettingsObject(data.settings);
-
-        applyNoRepeatFilter();
-        syncControlsFromState();
-        saveState();
-        saveParticipants();
-        saveWinners();
-        saveHistory();
-        saveSettings(true);
-
+    function resetTrial() {
+        restoredLegacy = false;
+        state.winners = [];
+        state.history = [];
+        state.activeRound = null;
+        state.currentPrizeIndex = 0;
+        prizes = prizes.map(p=>({...p,count:p.totalCount,issuedCount:0}));
+        initPrizeSelector();
         renderWinnersUI();
         renderHistoryUI();
-        initPrizeSelector();
-        applyPrizeDrawCount(getCurrentPrize());
-        renderMachines(state.machineCount);
-        setupPhotoWalls();
-        updateStatus();
+        applyPrizeSettings(getCurrentPrize());
     }
 
-    // ====== 全屏控制 ======
-    function toggleFullscreen() {
-        if (!document.fullscreenElement) {
-            document.documentElement.requestFullscreen?.().catch(() => {});
-        } else {
-            document.exitFullscreen?.().catch(() => {});
+    async function importProgress(data) {
+        if (state.mode === "live" || locked()) throw new Error("请先归档当前正式场，再恢复进度");
+        if (data?.schema === 5) {
+            if (await command("restore",{bundle:data})) closeSidebar();
+            return;
         }
-    }
-
-    function setupFullscreen() {
-        fullscreenToggle?.addEventListener("click", toggleFullscreen);
-        document.addEventListener("fullscreenchange", () => {
-            if (fullscreenIcon) {
-                fullscreenIcon.textContent = document.fullscreenElement ? "🗗" : "⛶";
-            }
-            setTimeout(resizeMachine, 120);
-        });
+        const snap = backend.upgradeSnapshot(data);
+        prizes = snap.prizes;
+        state.participants = snap.participants;
+        state.winners = snap.winners;
+        state.history = snap.history || [];
+        state.rosterVersion = snap.rosterVersion || "legacy_import";
+        state.activeRound = null;
+        state.currentPrizeIndex = Math.max(0,prizes.findIndex(p=>p.id===snap.currentPrizeId));
+        invalidRoster = !!snap.invalidRoster;
+        rosterLabel = snap.rosterLabel || state.rosterVersion;
+        restoredLegacy = !!snap.restoredLegacy || (snap.mode !== "rehearsal" && state.winners.length > 0);
+        if (snap.settings) applySettingsObject(snap.settings);
+        applyPrizeSettings(getCurrentPrize());
+        syncControlsFromState();
+        saveCurrentBundle();
+        saveSettings(true);
+        initPrizeSelector();
+        renderWinnersUI();
+        renderHistoryUI();
+        renderMachines(state.machineCount);
+        updateStatus();
+        const ok = await savePrizeConfigFile(prizes);
+        showToast(ok ? "已恢复到彩排，开启正式场前请核对" : "本地已恢复，服务端配置待同步",ok?"success":"warning");
     }
 
     // ====== 事件绑定 ======
     function setupEvents() {
-        prizeSelector?.addEventListener("change", (e) => switchToPrizeIndex(Number(e.target.value)));
-        loadSampleBtn?.addEventListener("click", loadSampleParticipants);
-        downloadTemplateBtn?.addEventListener("click", downloadTemplateCsv);
-        cancelEditPrizeBtn?.addEventListener("click", resetPrizeForm);
+        els.sidebarToggle?.addEventListener("click", (e) => { e.stopPropagation(); els.sidebar.classList.contains("open") ? closeSidebar() : openSidebar(); });
+        els.sidebarClose?.addEventListener("click", closeSidebar);
+        els.sidebarBackdrop?.addEventListener("click", closeSidebar);
+        document.querySelectorAll(".sidebar-tab").forEach((b) => b.addEventListener("click", () => switchSidebarTab(b.dataset.tab)));
 
-        // 主题与主标题
-        customTitleInput?.addEventListener("input", (e) => applyCustomTitle(e.target.value));
-        customTitleInput?.addEventListener("change", () => saveSettings());
-        themePickerEl?.addEventListener("click", (e) => {
-            const btn = e.target.closest(".theme-swatch");
-            if (!btn) return;
-            applyTheme(btn.dataset.themeValue);
-            saveSettings();
+        // 顶部快捷控制：一键打开只读投影、讲话压低、过场黑屏、纯净舞台、全屏
+        els.openStageBtn?.addEventListener("click", () => {
+            stageWindowRef = window.open("stage.html", "lottery_stage_window", "width=1280,height=720,noopener=no");
+            if (stageWindowRef) {
+                showToast("📺 已打开只读投影窗口，拖到扩展屏按 F 即可全屏", "success", 3200);
+                setTimeout(() => broadcastStage(), 500);
+            } else {
+                showToast("弹窗被浏览器拦截，请允许本站弹出窗口后重试", "warning");
+            }
         });
 
-        // 快捷键配置
-        if (hotkeyInput) {
-            hotkeyInput.addEventListener("keydown", (e) => {
-                e.preventDefault();
-                if (["Escape", "Backspace", "Delete"].includes(e.key)) {
-                    state.hotkeyKey = "";
-                    hotkeyInput.value = "";
-                    saveSettings();
-                    updateStatus();
-                    return;
-                }
-                const key = normalizeHotkeyKey(e.key);
-                state.hotkeyKey = key;
-                hotkeyInput.value = key;
-                saveSettings();
-                updateStatus();
-            });
-        }
-        hotkeyEnabledToggle?.addEventListener("change", (e) => {
-            state.hotkeyEnabled = !!e.target.checked;
-            saveSettings();
-            updateStatus();
-        });
-        continuousPressToggle?.addEventListener("change", (e) => {
-            state.hotkeyContinuousPress = !!e.target.checked;
-            saveSettings();
-        });
+        const toggleTalkDuck = () => {
+            state.talkDucked = !state.talkDucked;
+            audio?.setTalkDuck(state.talkDucked);
+            els.talkDuckBtn?.classList.toggle("is-active-pill", state.talkDucked);
+            els.talkDuckBtn?.setAttribute("aria-pressed", state.talkDucked ? "true" : "false");
+            showToast(state.talkDucked ? "🎤 已压低 BGM，请讲话" : "🎵 已恢复 BGM 音量", "info", 1200);
+        };
+        els.talkDuckBtn?.addEventListener("click", toggleTalkDuck);
 
-        // 全局键盘事件（含 Esc 统一关闭、F 全屏、抽奖快捷键）
-        window.addEventListener("keydown", async (e) => {
-            if (e.key === "Escape") {
-                if (confirmResolver) { confirmResolver(false); return; }
-                if (isWinnerPopupOpen()) { hideModal(); return; }
-                const aboutModal = document.getElementById("about-modal");
-                if (aboutModal && !aboutModal.hasAttribute("hidden")) { aboutModal.setAttribute("hidden", ""); return; }
-                const onboarding = document.getElementById("onboarding-overlay");
-                if (onboarding && !onboarding.hasAttribute("hidden")) { onboarding.setAttribute("hidden", ""); return; }
-                if (sidebar.classList.contains("open")) { closeSidebar(); return; }
-                return;
-            }
+        const toggleBlackout = () => {
+            state.blackout = !state.blackout;
+            if (state.blackout) els.blackoutCurtain?.removeAttribute("hidden");
+            else els.blackoutCurtain?.setAttribute("hidden", "");
+            els.blackoutBtn?.classList.toggle("is-active-pill", state.blackout);
+            broadcastStage();
+        };
+        els.blackoutBtn?.addEventListener("click", toggleBlackout);
 
-            const target = e.target;
-            const isTyping = target && (target === hotkeyInput || target.closest?.("input, textarea, select") || target.isContentEditable);
-            if (isTyping) return;
+        const togglePureStage = () => {
+            state.pureStage = !state.pureStage;
+            document.body.classList.toggle("stage-pure-mode", state.pureStage);
+            els.pureStageBtn?.classList.toggle("is-active-pill", state.pureStage);
+            showToast(state.pureStage ? "👁 已进入纯净舞台（再按 H 恢复控件）" : "已恢复舞台控件", "info", 1400);
+        };
+        els.pureStageBtn?.addEventListener("click", togglePureStage);
 
-            if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey) {
-                e.preventDefault();
-                toggleFullscreen();
-                return;
-            }
-
-            if (!state.hotkeyEnabled || !state.hotkeyKey || e.repeat) return;
-            const key = normalizeHotkeyKey(e.key);
-            if (!key || key !== state.hotkeyKey) return;
-
-            e.preventDefault();
-            if (isWinnerPopupOpen()) {
-                hideModal();
-                return;
-            }
-            if (actionBtn?.dataset?.mode === "next-prize" || actionBtn?.dataset?.mode === "import-guide") {
-                actionBtn.click();
-                return;
-            }
-            if (state.hotkeyContinuousPress) {
-                if (!state.isContinuousSpinning) {
-                    startContinuousSpin();
-                    return;
-                }
-                if (stepDrawBusy) return;
-                stepDrawBusy = true;
-                try {
-                    await stopStepByMode(FAST_STOP_SPEED_MULT);
-                } finally {
-                    stepDrawBusy = false;
-                }
-                return;
-            }
-            if (state.isContinuousSpinning && !state.isSpinning) {
-                await stopContinuousAndDraw({ speedMult: FAST_STOP_SPEED_MULT });
-                return;
-            }
-            if (actionBtn && !actionBtn.disabled) actionBtn.click();
+        const toggleFullscreen = () => {
+            if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+            else document.exitFullscreen?.().catch(() => {});
+        };
+        els.fullscreenToggle?.addEventListener("click", toggleFullscreen);
+        document.addEventListener("fullscreenchange", () => {
+            if (els.fullscreenIcon) els.fullscreenIcon.textContent = document.fullscreenElement ? "🗗" : "⛶";
+            setTimeout(resizeMachine, 120);
         });
 
-        // 允许重复中奖
-        allowRepeatWinnerToggle?.addEventListener("change", (e) => {
-            state.allowRepeatWinner = !!e.target.checked;
-            saveSettings();
-            if (!state.allowRepeatWinner) {
-                applyNoRepeatFilter();
-                saveParticipants();
-            }
-            updateStatus();
-        });
-
-        // 清空中奖名单
-        clearWinnersBtn?.addEventListener("click", async () => {
-            const ok = await showConfirm(
-                "清空中奖名单与历史",
-                "此操作将清空中奖名单与全部历史记录，并重新加载默认奖项名额。\n建议先导出 JSON 备份。",
-                { okText: "确认清空", danger: true }
-            );
-            if (!ok) return;
-            const resetPrizes = adjustPrizeCounts(prizes, state.winners, 1);
+        // 彩排 -> 正式场交接
+        els.openLiveHandoffBtn?.addEventListener("click", openLiveHandoffModal);
+        els.sidebarHandoffBtn?.addEventListener("click", openLiveHandoffModal);
+        els.handoffCancel?.addEventListener("click", () => els.handoffModal?.setAttribute("hidden", ""));
+        els.handoffConfirm?.addEventListener("click", confirmLiveHandoff);
+        els.resetRehearsalBtn?.addEventListener("click", async () => {
+            if (state.mode === "live") return;
+            restoredLegacy = false;
             state.winners = [];
             state.history = [];
-            localStorage.removeItem(STORAGE_KEY_WINNERS);
-            localStorage.removeItem(STORAGE_KEY_HISTORY);
+            state.activeRound = null;
+            prizes = prizes.map((p) => ({ ...p, issuedCount: 0, count: p.totalCount }));
+            saveCurrentBundle();
+            initPrizeSelector();
             renderWinnersUI();
             renderHistoryUI();
-            await loadPrizeConfig(resetPrizes);
-            initPrizeSelector();
             updateStatus();
-            triggerServerSync();
-            showToast("已清空中奖名单与历史记录", "success");
+            showToast("彩排试抽记录已重置", "success");
         });
 
-        // 历史记录撤销
-        historyList?.addEventListener("click", (e) => {
-            const btn = e.target.closest(".history-undo-btn");
-            if (!btn || btn.disabled) return;
-            const entryId = btn.dataset.id;
-            if (entryId) undoDraw(entryId);
+        // 奖项与预设
+        els.prizeSelector?.addEventListener("change", (e) => switchToPrizeIndex(Number(e.target.value)));
+        els.allowRepeatToggle?.addEventListener("change", (e) => { state.allowRepeatWinner = !!e.target.checked; saveSettings(); updateStatus(); });
+        els.cancelEditPrizeBtn?.addEventListener("click", resetPrizeForm);
+        els.presetCards?.addEventListener("click", (e) => {
+            const card = e.target.closest(".preset-card");
+            if (card) applyProgramPreset(card.dataset.preset);
         });
 
-        // 新增 / 就地编辑奖项
-        addPrizeBtn?.addEventListener("click", async () => {
-            const name = String(addPrizeNameInput?.value ?? "").trim();
-            if (!name) {
-                showToast("请输入奖项名称", "warning");
-                return;
-            }
-            const count = clampInt(addPrizeCountInput?.value, 0, 999999, 1);
-            const drawCount = clampInt(addPrizeDrawCountInput?.value, 1, 5, state.machineCount);
-            const blacklist = parseBlacklistText(addPrizeBlacklistInput?.value);
-            const editIdxRaw = editPrizeIndexInput?.value;
+        els.addPrizeBtn?.addEventListener("click", async () => {
+            const name = els.addPrizeName.value.trim();
+            if (!name) { showToast("请输入奖项名称", "warning"); return; }
+            const totalCount = clampInt(els.addPrizeCount.value, 0, 999999, 1);
+            const drawCount = clampInt(els.addPrizeDrawCount.value, 1, 5, 3);
+            const preset = els.addPrizePreset.value || "standard";
+            const isGrand = !!els.addPrizeGrand.checked;
+            const posterUrl = els.addPrizePoster.value.trim();
+            const excludedGroups = parseListText(els.addPrizeBlacklist.value, true);
+            const excludedIds = parseListText(els.addPrizeExcludedIds.value, false);
+            const editIdxRaw = els.editPrizeIndex.value;
 
-            if (editIdxRaw !== "" && Number.isFinite(Number(editIdxRaw)) && prizes[Number(editIdxRaw)]) {
+            if (editIdxRaw !== "" && prizes[Number(editIdxRaw)]) {
                 const idx = Number(editIdxRaw);
-                prizes[idx] = { ...prizes[idx], name, count, drawCount, blacklist };
-                saveState();
-                const persisted = await savePrizeConfigFile();
+                const cur = prizes[idx];
+                if (totalCount < (cur.issuedCount || 0)) {
+                    showToast(`修改失败：总额 (${totalCount}) 不能低于已发人数 (${cur.issuedCount})`, "error", 3200);
+                    return;
+                }
+                prizes[idx] = {
+                    ...cur,
+                    name,
+                    totalCount,
+                    count: Math.max(0, totalCount - (cur.issuedCount || 0)),
+                    drawCount,
+                    preset,
+                    isGrand,
+                    posterUrl,
+                    excludedGroups,
+                    excludedIds,
+                    blacklist: excludedGroups
+                };
+                saveCurrentBundle();
+                await savePrizeConfigFile(prizes);
                 initPrizeSelector();
                 switchToPrizeIndex(idx);
                 resetPrizeForm();
-                showToast(persisted ? `奖项「${name}」已更新并写回配置` : `奖项「${name}」已更新（本地生效）`, "success");
+                showToast(`已更新奖项「${name}」`, "success");
             } else {
-                prizes.push({ id: getNextPrizeId(), name, count, drawCount, blacklist });
-                saveState();
-                const persisted = await savePrizeConfigFile();
+                const maxId = prizes.reduce((m, p) => Math.max(m, Number(p.id) || 0), 0);
+                prizes.push(normalizePrize({
+                    id: maxId + 1, name, totalCount, issuedCount: 0, drawCount, preset, isGrand, posterUrl, excludedGroups, excludedIds
+                }, prizes.length));
+                saveCurrentBundle();
+                await savePrizeConfigFile(prizes);
                 initPrizeSelector();
                 switchToPrizeIndex(prizes.length - 1);
                 resetPrizeForm();
-                showToast(persisted ? `奖项「${name}」已新增并写回配置` : `奖项「${name}」已新增（本地生效）`, "success");
+                showToast(`已新增奖项「${name}」`, "success");
             }
         });
 
-        // 老虎机参数（持久化！）
-        machineCountInput?.addEventListener("change", (e) => {
-            const next = clampInt(e.target.value, 1, 5, state.machineCount);
-            e.target.value = String(next);
-            state.machineCount = next;
+        // 抽奖参数与快捷键
+        els.machineCountInput?.addEventListener("change", (e) => {
+            state.machineCount = clampInt(e.target.value, 1, 5, 3);
+            e.target.value = String(state.machineCount);
             saveSettings();
-            if (!state.isSpinning) renderMachines(next, true);
+            if (!state.isSpinning) renderMachines(state.machineCount, true);
+            updateStatus();
         });
-        spinDurationInput?.addEventListener("change", (e) => {
-            const next = clampInt(e.target.value, 2, 20, state.spinDuration);
-            e.target.value = String(next);
-            state.spinDuration = next;
-            saveSettings();
-        });
-        drawModeSelect?.addEventListener("change", (e) => {
-            state.drawMode = String(e.target.value || "row-sequence");
+        els.spinDurationInput?.addEventListener("change", (e) => {
+            state.spinDuration = clampInt(e.target.value, 2, 20, 5);
+            e.target.value = String(state.spinDuration);
             saveSettings();
         });
+        els.drawModeSelect?.addEventListener("change", (e) => { state.drawMode = e.target.value; saveSettings(); });
+        els.showIdlePosterToggle?.addEventListener("change", (e) => { state.showIdlePoster = !!e.target.checked; saveSettings(); updateStatus(); });
+        els.hotkeyInput?.addEventListener("keydown", (e) => {
+            e.preventDefault();
+            state.hotkeyKey = ["Escape", "Backspace", "Delete"].includes(e.key) ? "" : normalizeHotkeyKey(e.key);
+            els.hotkeyInput.value = state.hotkeyKey;
+            saveSettings();
+            updateStatus();
+        });
+        els.hotkeyEnabledToggle?.addEventListener("change", (e) => { state.hotkeyEnabled = !!e.target.checked; saveSettings(); updateStatus(); });
+        els.continuousPressToggle?.addEventListener("change", (e) => { state.hotkeyContinuousPress = !!e.target.checked; saveSettings(); });
 
-        // 音效总开关、分轨开关、音量、试听
-        soundMasterToggle?.addEventListener("change", (e) => {
-            state.masterSoundEnabled = !!e.target.checked;
-            syncSoundMasterUI();
-            if (!state.masterSoundEnabled) audioController.stopSpin();
-            saveSettings();
+        // 音效与 BGM
+        els.bgmUpload?.addEventListener("change", (e) => {
+            const file = e.target.files?.[0];
+            if (!file || !audio) return;
+            if (els.bgmFileName) els.bgmFileName.textContent = file.name;
+            audio.loadBgmFile(file);
+            state.bgmEnabled = true;
+            syncAudioConfig();
+            showToast(`已加载 BGM：${file.name}`, "success");
         });
+        els.bgmToggle?.addEventListener("change", (e) => { state.bgmEnabled = !!e.target.checked; syncAudioConfig(); saveSettings(); });
+        els.bgmVolume?.addEventListener("input", (e) => { state.bgmVolume = normalizeVolume(e.target.value, 0.38); syncAudioConfig(); });
+        els.bgmVolume?.addEventListener("change", () => saveSettings());
+        els.soundMasterToggle?.addEventListener("change", (e) => { state.masterSoundEnabled = !!e.target.checked; syncAudioConfig(); saveSettings(); });
+        els.synthFallbackToggle?.addEventListener("change", (e) => { state.synthFallback = !!e.target.checked; syncAudioConfig(); saveSettings(); });
 
-        const soundTogglePairs = [
-            [soundLeverToggle, "lever"],
-            [soundSpinToggle, "spin"],
-            [soundWinToggle, "win"],
-            [soundReboundToggle, "rebound"]
-        ];
-        soundTogglePairs.forEach(([el, key]) => {
-            el?.addEventListener("change", (e) => {
-                state.soundEnabled[key] = !!e.target.checked;
-                saveSettings();
+        [[els.soundLeverToggle, "lever"], [els.soundSpinToggle, "spin"], [els.soundReboundToggle, "rebound"], [els.soundWinToggle, "win"]]
+            .forEach(([el, k]) => el?.addEventListener("change", (e) => { state.soundEnabled[k] = !!e.target.checked; syncAudioConfig(); saveSettings(); }));
+        [[els.soundLeverVolume, "lever"], [els.soundSpinVolume, "spin"], [els.soundReboundVolume, "rebound"], [els.soundWinVolume, "win"]]
+            .forEach(([el, k]) => {
+                el?.addEventListener("input", (e) => { state.soundVolume[k] = normalizeVolume(e.target.value, state.soundVolume[k]); syncAudioConfig(); });
+                el?.addEventListener("change", () => saveSettings());
             });
-        });
-
-        const soundVolPairs = [
-            [soundLeverVolumeInput, "lever"],
-            [soundSpinVolumeInput, "spin"],
-            [soundWinVolumeInput, "win"],
-            [soundReboundVolumeInput, "rebound"]
-        ];
-        soundVolPairs.forEach(([el, key]) => {
-            el?.addEventListener("input", (e) => {
-                const next = normalizeVolume(e.target.value, state.soundVolume[key]);
-                state.soundVolume[key] = next;
-                applySoundVolumes();
-            });
-            el?.addEventListener("change", () => saveSettings());
-        });
 
         document.querySelectorAll("[data-preview-sound]").forEach((btn) => {
-            btn.addEventListener("click", () => audioController.playPreview(btn.dataset.previewSound));
+            btn.addEventListener("click", () => audio?.playPreview(btn.dataset.previewSound));
+        });
+        els.testFiveLockBtn?.addEventListener("click", () => {
+            const fired = audio?.playPreview("five-lock");
+            showToast(`🔊 5 行并发落锁测试完成（合并触发 ${fired || 1} 次，已限幅 ≤ -1 dBFS）`, "info");
         });
 
-        // 照片墙设置
-        photoWallToggle?.addEventListener("change", (e) => {
-            state.photoWallEnabled = !!e.target.checked;
+        // 投影轻量档 & 照片墙
+        els.liteModeToggle?.addEventListener("change", (e) => { applyLiteMode(!!e.target.checked); saveSettings(); broadcastStage(); });
+        els.photoWallToggle?.addEventListener("change", (e) => { state.photoWallEnabled = !!e.target.checked; saveSettings(); setupPhotoWalls(); });
+        els.photoWallColsInput?.addEventListener("change", (e) => { state.photoWallCols = clampInt(e.target.value, 1, 9, 3); saveSettings(); setupPhotoWalls(); });
+        els.photoWallWidthInput?.addEventListener("change", (e) => { state.photoWallWidth = clampInt(e.target.value, 10, 50, 23); saveSettings(); setupPhotoWalls(); });
+
+        // 主题与主标题
+        els.customTitleInput?.addEventListener("input", (e) => { applyCustomTitle(e.target.value); broadcastStage(); });
+        els.customTitleInput?.addEventListener("change", () => saveSettings());
+        els.themePicker?.addEventListener("click", (e) => {
+            const b = e.target.closest(".theme-swatch");
+            if (!b) return;
+            applyTheme(b.dataset.themeValue);
             saveSettings();
-            setupPhotoWalls();
-        });
-        photoWallColsInput?.addEventListener("change", (e) => {
-            const next = clampInt(e.target.value, 1, 9, state.photoWallCols);
-            e.target.value = String(next);
-            state.photoWallCols = next;
-            saveSettings();
-            setupPhotoWalls();
-        });
-        photoWallWidthInput?.addEventListener("input", (e) => {
-            const next = clampInt(e.target.value, 10, 50, state.photoWallWidth);
-            state.photoWallWidth = next;
-            document.getElementById("photo-wall")?.style.setProperty("--photo-wall-width", `${next}vw`);
-            document.getElementById("photo-wall-right")?.style.setProperty("--photo-wall-width", `${next}vw`);
-        });
-        photoWallWidthInput?.addEventListener("change", (e) => {
-            const next = clampInt(e.target.value, 10, 50, 23);
-            e.target.value = String(next);
-            state.photoWallWidth = next;
-            saveSettings();
+            broadcastStage();
         });
 
-        // Excel 导入（接入 LotteryBackend.parseExcelBuffer，兼容单列与多列）
-        excelInput?.addEventListener("change", (e) => {
+        // 离线名单导入（XLSX / CSV / TSV + 8 位滚筒码冲突定位）
+        els.loadSampleBtn?.addEventListener("click", loadSampleParticipants);
+        els.downloadTemplateBtn?.addEventListener("click", () => {
+            const csv = backend?.buildTemplateCsv ? backend.buildTemplateCsv() : "\uFEFF工号,姓名,部门,人员分组\r\n20260001,陈思远,研发部,0\r\n";
+            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url; a.download = "抽奖名单模板_v5.csv";
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast("已下载 v5.0 名单模板（含部门与分组列）", "success");
+        });
+
+        els.excelInput?.addEventListener("change", (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
-            if (fileNameDisplay) fileNameDisplay.textContent = file.name;
-
+            if (locked() || state.mode === "live" || loadingRoster) return;
+            loadingRoster = true;
+            invalidRoster = true;
+            updateStatus();
             const reader = new FileReader();
             reader.onload = (evt) => {
                 try {
-                    if (typeof XLSX === "undefined") {
-                        throw new Error("Excel 解析库未加载，请检查网络连接");
-                    }
-                    let result;
-                    if (backend && typeof backend.parseExcelBuffer === "function") {
-                        result = backend.parseExcelBuffer(evt.target.result, XLSX);
-                    } else {
-                        const workbook = XLSX.read(new Uint8Array(evt.target.result), { type: "array" });
-                        const sheetName = workbook.SheetNames[0];
-                        const jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName]);
-                        const participants = jsonData
-                            .map((row, idx) => ({
-                                id: String(row["工号"] ?? row["ID"] ?? row["id"] ?? `2026${String(idx + 1).padStart(4, "0")}`).trim(),
-                                name: String(row["姓名"] ?? row["Name"] ?? row["name"] ?? Object.values(row)[0] ?? "").trim(),
-                                group: Number(row["人员分组"] ?? row["Group"] ?? row["group"] ?? 0) || 0
-                            }))
-                            .filter((p) => p.id && p.name);
-                        result = { participants, invalidCount: 0, dupCount: 0, mode: "two-col" };
-                    }
+                    const result = backend?.parseExcelBuffer
+                        ? backend.parseExcelBuffer(evt.target.result, typeof XLSX !== "undefined" ? XLSX : null, file.name)
+                        : { participants: [], invalidCount: 0, dupCount: 0, collisions: [], mode: "two-col" };
 
-                    if (!result.participants || result.participants.length === 0) {
-                        showToast(`"${file.name}" 未解析到有效参与人员`, "error", 3500);
-                        return;
+                    const issues = [
+                        ...(result.invalidRows || []).map(row=>"第 "+row+" 行缺少工号或姓名"),
+                        ...(result.collisions || []).map(c=>"第 "+c.row+" 行 "+c.name+" 工号或数字码重复")
+                    ];
+                    if (issues.length || !result.participants?.length) {
+                        throw new Error("未切换名单 · "+issues.length+" 行异常 "+issues.slice(0,8).join("，")+(issues.length?"":"未解析到人员"));
                     }
-
+                    if (locked() || state.mode === "live") return;
+                    invalidRoster = false;
+                    resetTrial();
+                    rosterLabel = file.name;
+                    els.collisionAlert.hidden = true;
                     state.participants = result.participants;
-                    applyNoRepeatFilter();
-                    saveParticipants();
+                    state.rosterVersion = `${file.name}_${Date.now()}`;
+                    saveCurrentBundle();
                     resetMainReels();
                     updateStatus();
-
-                    const ov = document.getElementById("onboarding-overlay");
-                    if (ov && !ov.hasAttribute("hidden")) ov.setAttribute("hidden", "");
-
-                    const extras = [];
-                    if (result.mode === "single-col") extras.push("已自动分配 8 位工号");
-                    if (result.invalidCount > 0) extras.push(`忽略 ${result.invalidCount} 行无效数据`);
-                    if (result.dupCount > 0) extras.push(`合并 ${result.dupCount} 个重复工号`);
-                    const suffix = extras.length ? `（${extras.join("，")}）` : "";
-                    showToast(`成功导入 ${state.participants.length} 人${suffix}`, "success", 3500);
+                    document.getElementById("onboarding-overlay")?.setAttribute("hidden", "");
+                    showToast(`成功离线导入 ${result.participants.length} 人（已通过 8 位唯一码校验）`, "success", 3200);
                 } catch (err) {
-                    console.error("Excel 解析失败", err);
-                    showToast(`"${file.name}" 解析失败：${err instanceof Error ? err.message : "未知错误"}`, "error", 4000);
+                    els.collisionAlert.hidden = false;
+                    els.collisionAlert.textContent = file.name+" 导入失败，操作暂停。"+err.message;
+                    showToast(`导入失败：${err instanceof Error ? err.message : "格式异常"}`, "error", 4000);
                 }
                 e.target.value = "";
             };
-            reader.onerror = () => showToast(`"${file.name}" 读取失败`, "error");
+            reader.onerror = () => { showToast("文件读取失败，请重新导入","error"); };
+            reader.onloadend = () => { loadingRoster=false; saveCurrentBundle(); updateStatus(); };
             reader.readAsArrayBuffer(file);
         });
 
-        // 导出 JSON / CSV / 导入 JSON
-        exportBtn?.addEventListener("click", () => {
-            const data = buildFullSnapshot();
-            const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = `lottery_backup_${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.json`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-            showToast("完整进度 JSON 已导出", "success");
+        // 审计与导出
+        const exportAudit = async () => {
+            const data = state.mode === "live" ? await backend.fetchAuditLog() : state.history;
+            if (!Array.isArray(data)) return showToast("读取审计失败，请核对本地服务与场次","error");
+            downloadJson({ exportedAt: new Date().toISOString(), mode: state.mode, records: data }, `lottery_audit_${Date.now()}.json`);
+            showToast("完整轮次审计日志已导出", "success");
+        };
+        els.exportAuditBtn?.addEventListener("click", exportAudit);
+        els.historyExportAuditBtn?.addEventListener("click", exportAudit);
+        els.exportPublicAuditBtn?.addEventListener("click", async () => {
+            const pub = state.mode === "live"
+                ? await backend.fetchPublicAudit()
+                : { mode: state.mode, rounds: state.history.filter((h) => h.type === "draw" && !h.undone).map((h) => ({ prizeName: h.prizeName, validPoolCount: h.validPoolCount, winnerCount: h.winnerCount })) };
+            if (!pub?.rounds) return showToast("读取公示记录失败，请核对本地服务与场次","error");
+            downloadJson(pub, `lottery_public_summary_${Date.now()}.json`);
+            showToast("脱敏公示汇总已导出（不含完整工号与手机号）", "success");
         });
 
-        exportCsvBtn?.addEventListener("click", exportWinnersCsv);
-        winnersExportCsvBtn?.addEventListener("click", exportWinnersCsv);
-        printWinnersBtn?.addEventListener("click", () => window.print());
-
-        winnersSearchInput?.addEventListener("input", (e) => {
-            winnersSearchQuery = e.target.value || "";
-            renderWinnersUI();
+        els.exportBtn?.addEventListener("click", async () => {
+            if (live.book && !live.owns) return showToast("请通过主控导出正式恢复包","warning");
+            if (live.book && !confirm("该文件包含个人资料与未揭晓的封存结果，只交给授权保管人。继续导出？")) return;
+            try {
+                const data = live.book ? await live.request("/export") : buildFullSnapshot();
+                if (data?.exists === false) throw new Error("场次已变化，请先核对");
+                downloadJson(data, `lottery_backup_${Date.now()}.json`);
+                showToast("完整进度已导出", "success");
+            } catch (e) { showToast("恢复包导出失败 · "+e.message,"error",4800); }
         });
-        winnersFilterSelect?.addEventListener("change", (e) => {
-            winnersFilterPrize = e.target.value || "";
-            renderWinnersUI();
-        });
+        els.exportCsvBtn?.addEventListener("click", exportWinnersCsv);
+        els.winnersExportCsvBtn?.addEventListener("click", exportWinnersCsv);
+        els.printWinnersBtn?.addEventListener("click", () => window.print());
+        els.winnersSearchInput?.addEventListener("input", (e) => { winnersSearchQuery = e.target.value; renderWinnersUI(); });
+        els.winnersFilterSelect?.addEventListener("change", (e) => { winnersFilterPrize = e.target.value; renderWinnersUI(); });
 
-        importInput?.addEventListener("change", (e) => {
+        els.importInput?.addEventListener("change", (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
             const reader = new FileReader();
             reader.onload = async (evt) => {
                 try {
                     const data = JSON.parse(evt.target.result);
-                    if (!Array.isArray(data.prizes) || !Array.isArray(data.winners)) {
-                        throw new Error("无效的进度文件格式");
-                    }
-                    const ok = await showConfirm(
-                        "导入进度文件",
-                        `包含 ${data.winners.length} 条中奖记录与 ${data.participants?.length || 0} 名参与者。\n导入后将覆盖当前状态，是否继续？`,
-                        { okText: "确认导入" }
-                    );
-                    if (ok) {
-                        const synced = await restoreSnapshot(data);
-                        const pending = backendOnline && !synced;
-                        showToast(pending ? "已在浏览器导入进度，服务端同步未完成" : "进度文件导入成功！",
-                            pending ? "warning" : "success");
-                    }
-                } catch (err) {
-                    showToast(`导入失败：${err.message}`, "error");
-                }
+                    const ok = await showConfirm("导入进度", data.schema===5 ? "将核验完整记录并恢复正式场，请先停用原主机。" : "将替换本地彩排数据。旧版中奖将合并回原名单并重新计算剩余份数。", { okText: "导入" });
+                    if (ok) await importProgress(data);
+                } catch (err) { showToast(`导入失败：${err.message}`, "error"); }
                 e.target.value = "";
             };
             reader.readAsText(file);
         });
 
-        // 服务端快照按钮
-        createBackupBtn?.addEventListener("click", async () => {
-            if (!backendOnline || !backend) {
-                showToast("请先启动本地服务（server.py / start_server.ps1）", "warning");
-                return;
-            }
-            const res = await backend.createBackup(buildFullSnapshot());
-            if (res.ok) {
-                showToast(`已创建服务端快照：${res.name}`, "success");
-                refreshBackupList();
-            } else {
-                showToast("创建快照失败", "error");
-            }
+        els.createBackupBtn?.addEventListener("click", async () => {
+            if (!backendOnline || !backend?.createBackup) { showToast("请先启动本地服务", "warning"); return; }
+            const res = await backend.createBackup(live.book ? {} : buildFullSnapshot());
+            if (!res?.ok) return showToast("创建快照失败，请核对主控权限和本地服务","error");
+            if (res?.ok) { showToast(`快照已创建：${res.name}`, "success"); refreshBackupList(); }
         });
-        refreshBackupsBtn?.addEventListener("click", refreshBackupList);
+        els.refreshBackupsBtn?.addEventListener("click", refreshBackupList);
 
-        window.addEventListener("resize", resizeMachine);
+        els.clearWinnersBtn?.addEventListener("click", async () => {
+            if (live.book || locked()) return;
+            const ok = await showConfirm("清空当前场次记录", "确定清空中奖名单与历史记录并恢复奖项剩余名额？", { okText: "确认清空", danger: true });
+            if (!ok) return;
+            restoredLegacy=false;
+            state.winners = [];
+            state.history = [];
+            state.activeRound = null;
+            prizes = prizes.map((p) => ({ ...p, issuedCount: 0, count: p.totalCount }));
+            saveCurrentBundle();
+            initPrizeSelector();
+            renderWinnersUI();
+            renderHistoryUI();
+            updateStatus();
+            showToast("已清空当前场次中奖与历史", "success");
+        });
 
-        // 主按钮
-        actionBtn?.addEventListener("click", () => {
-            if (actionBtn.dataset.mode === "import-guide") {
-                openSidebar("data");
-                return;
-            }
-            if (actionBtn.dataset.mode === "next-prize") {
-                switchToPrizeIndex(Number(actionBtn.dataset.nextPrizeIndex));
-                return;
-            }
-            if (state.isSpinning) return;
+        // 底部主控与领奖弹窗按钮
+        els.actionBtn?.addEventListener("click", () => {
+            if (els.actionBtn.dataset.mode === "import-guide") { openSidebar("data"); return; }
+            if (state.blackout || state.phase === "awarding" || state.isSpinning) return;
             if (state.isContinuousSpinning) {
-                stopContinuousAndDraw();
+                if (state.hotkeyContinuousPress) handleStepDrawPress();
+                else stopContinuousAndDraw();
                 return;
             }
             startContinuousSpin();
         });
-    }
-
-    // ====== 三屏视差滚动控制器 ======
-    function togglePhotoWallAnimations(shouldPlay) {
-        ["left", "right"].forEach((key) => {
-            const wall = state.photoWalls[key];
-            if (wall && wall.anim) {
-                if (shouldPlay && wall.anim.playState !== "running") wall.anim.play();
-                else if (!shouldPlay && wall.anim.playState !== "paused") wall.anim.pause();
-            }
+        els.quickRevealBtn?.addEventListener("click", triggerQuickReveal);
+        els.nextPrizeBtn?.addEventListener("click", () => {
+            const next = findNextAvailablePrizeIndex(state.currentPrizeIndex);
+            if (next >= 0) switchToPrizeIndex(next);
         });
+        els.awardingFinishBtn?.addEventListener("click", finishAwardingPhase);
+        els.awardingCloseIcon?.addEventListener("click", finishAwardingPhase);
+
+        // 全局快捷键（严格上下文隔离防误触）
+        window.addEventListener("keydown", async (e) => {
+            if (e.key === "Escape") {
+                if (confirmResolver) { confirmResolver(false); return; }
+                if (!els.handoffModal?.hasAttribute("hidden")) { els.handoffModal.setAttribute("hidden", ""); return; }
+                const about = document.getElementById("about-modal");
+                if (about && !about.hasAttribute("hidden")) { about.setAttribute("hidden", ""); return; }
+                const ob = document.getElementById("onboarding-overlay");
+                if (ob && !ob.hasAttribute("hidden")) { ob.setAttribute("hidden", ""); return; }
+                if (els.sidebar?.classList.contains("open")) { closeSidebar(); return; }
+                return;
+            }
+
+            const t = e.target;
+            if (t && (t === els.hotkeyInput || t.closest?.("input, textarea, select") || t.isContentEditable)) return;
+
+            if (e.repeat || e.isComposing || confirmResolver || !els.handoffModal.hidden ||
+                !el("onboarding-overlay").hidden || !el("about-modal").hidden || director?.open ||
+                els.sidebar.classList.contains("open") || e.metaKey || e.ctrlKey || e.altKey) return;
+            const k = e.key.toLowerCase();
+            if (state.blackout && k !== "b") return;
+            if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+                if (k === "b") { e.preventDefault(); toggleBlackout(); return; }
+                if (k === "h") { e.preventDefault(); togglePureStage(); return; }
+                if (k === "f") { e.preventDefault(); toggleFullscreen(); return; }
+                if (k === "m") { e.preventDefault(); toggleTalkDuck(); return; }
+                if (k === "q" && (state.isSpinning || (state.isContinuousSpinning && stepDrawState))) {
+                    e.preventDefault(); triggerQuickReveal(); return;
+                }
+                if (k === "n" && !state.blackout && state.currentPage === 0 && !els.sidebar?.classList.contains("open")) {
+                    const next = findNextAvailablePrizeIndex(state.currentPrizeIndex);
+                    if (next >= 0) { e.preventDefault(); switchToPrizeIndex(next); }
+                    return;
+                }
+            }
+
+            // 抽奖主键严格拦截：黑场、设置面板、确认框、交接框、非抽奖页一律不触发！
+            if (state.blackout) return;
+            if (els.sidebar?.classList.contains("open")) return;
+            if (confirmResolver || !els.handoffModal?.hasAttribute("hidden")) return;
+            if (state.currentPage !== 0) return;
+            if (!state.hotkeyEnabled || !state.hotkeyKey || e.repeat) return;
+
+            const normalized = normalizeHotkeyKey(e.key);
+            if (!normalized || normalized !== state.hotkeyKey) return;
+            e.preventDefault();
+
+            if (state.phase === "awarding" || live.blocked || liveError || loadingRoster || invalidRoster) return;
+            if (state.isContinuousSpinning) {
+                if (state.hotkeyContinuousPress) await handleStepDrawPress();
+                else await stopContinuousAndDraw();
+                return;
+            }
+            if (!els.actionBtn.disabled) els.actionBtn.click();
+        });
+
+        window.addEventListener("resize", resizeMachine);
     }
 
+    // ====== 三屏滚动与首启/关于 ======
     function setupScrollController() {
-        if (!scrollContainer) return;
-        let currentPage = 0;
         let lastTime = 0;
-        const scrollDelay = 600;
-        const TRANS_DEFAULT_MS = 300;
-        const TRANS_PHOTO_MS = 900;
-        let lastScrollTransitionMs = TRANS_DEFAULT_MS;
+        const navDots = Array.from(document.querySelectorAll(".page-nav-dot"));
+        const backBtn = document.getElementById("back-to-draw");
 
-        const drawEl = document.querySelector("#page-draw .container");
-        const winnersEl = document.querySelector("#page-winners .container");
-        const historyEl = document.querySelector("#page-history .container");
-        const pageNav = document.getElementById("page-nav");
-        const backToDraw = document.getElementById("back-to-draw");
-        const pageNavDots = pageNav ? Array.from(pageNav.querySelectorAll(".page-nav-dot")) : [];
-
-        function updateParallax() {
-            const leftWall = document.getElementById("photo-wall");
-            const rightWall = document.getElementById("photo-wall-right");
-
-            if (currentPage === 0) {
-                if (drawEl) drawEl.style.transform = "translateY(0)";
-                if (winnersEl) winnersEl.style.transform = "translateY(30vh)";
-                if (historyEl) historyEl.style.transform = "translateY(60vh)";
-                leftWall?.classList.remove("hidden-left");
-                rightWall?.classList.remove("hidden-right");
-                setTimeout(() => { if (currentPage === 0) togglePhotoWallAnimations(true); }, Math.max(lastScrollTransitionMs, 600));
-            } else if (currentPage === 1) {
-                if (drawEl) drawEl.style.transform = "translateY(-30vh)";
-                if (winnersEl) winnersEl.style.transform = "translateY(0)";
-                if (historyEl) historyEl.style.transform = "translateY(30vh)";
-                leftWall?.classList.add("hidden-left");
-                rightWall?.classList.add("hidden-right");
-                setTimeout(() => { if (currentPage === 1) togglePhotoWallAnimations(false); }, Math.max(lastScrollTransitionMs, 600));
-            } else {
-                if (drawEl) drawEl.style.transform = "translateY(-60vh)";
-                if (winnersEl) winnersEl.style.transform = "translateY(-30vh)";
-                if (historyEl) historyEl.style.transform = "translateY(0)";
-                leftWall?.classList.add("hidden-left");
-                rightWall?.classList.add("hidden-right");
-                setTimeout(() => { if (currentPage === 2) togglePhotoWallAnimations(false); }, Math.max(lastScrollTransitionMs, 600));
+        function scrollToPage(idx) {
+            if (locked() || director?.open || confirmResolver || !els.handoffModal.hidden || els.sidebar.classList.contains("open")) return;
+            state.currentPage = Math.max(0, Math.min(2, idx));
+            els.scrollContainer.style.transform = `translateY(-${state.currentPage * 100}vh)`;
+            navDots.forEach((d, i) => d.classList.toggle("is-active", i === state.currentPage));
+            if (backBtn) {
+                if (state.currentPage === 0) backBtn.setAttribute("hidden", "");
+                else backBtn.removeAttribute("hidden");
             }
         }
 
-        function syncPageNavUI() {
-            pageNavDots.forEach((dot, idx) => {
-                dot.classList.toggle("is-active", idx === currentPage);
-                dot.setAttribute("aria-current", idx === currentPage ? "page" : "false");
-            });
-            if (backToDraw) {
-                if (currentPage === 0) backToDraw.setAttribute("hidden", "");
-                else backToDraw.removeAttribute("hidden");
-            }
-        }
-
-        function scrollToPage(index) {
-            const target = Math.max(0, Math.min(2, index));
-            const prev = currentPage;
-            currentPage = target;
-            const needLong = target === 0 && prev !== 0 && !!state.photoWallEnabled;
-            lastScrollTransitionMs = needLong ? TRANS_PHOTO_MS : TRANS_DEFAULT_MS;
-            scrollContainer.style.transition = `transform ${lastScrollTransitionMs}ms ease-in-out`;
-            document.documentElement.style.setProperty("--photo-wall-slide-duration", `${Math.max(500, lastScrollTransitionMs)}ms`);
-            scrollContainer.style.transform = `translateY(-${target * 100}vh)`;
-            updateParallax();
-            syncPageNavUI();
-        }
-
-        updateParallax();
-        syncPageNavUI();
+        navDots.forEach((d) => d.addEventListener("click", () => scrollToPage(Number(d.dataset.page))));
+        backBtn?.addEventListener("click", () => scrollToPage(0));
 
         window.addEventListener("wheel", (e) => {
-            if (e.target.closest(".sidebar") || isWinnerPopupOpen()) return;
+            if (e.target.closest(".sidebar") || state.phase === "awarding" || state.blackout) return;
             const now = Date.now();
-            if (now - lastTime < scrollDelay) return;
-
-            if (currentPage === 1) {
-                const list = document.getElementById("winners-list");
-                if (e.deltaY < 0 && (!list || list.scrollTop <= 0)) {
-                    scrollToPage(0);
-                    lastTime = now;
-                } else if (e.deltaY > 0 && (!list || list.scrollTop + list.clientHeight >= list.scrollHeight - 1)) {
-                    scrollToPage(2);
-                    lastTime = now;
-                }
-            } else if (currentPage === 2) {
-                const hist = document.getElementById("history-list");
-                if (e.deltaY < 0 && (!hist || hist.scrollTop <= 0)) {
-                    scrollToPage(1);
-                    lastTime = now;
-                }
-            } else if (e.deltaY > 0) {
-                scrollToPage(1);
-                lastTime = now;
+            if (now - lastTime < 550) return;
+            if (state.currentPage === 0 && e.deltaY > 0) { scrollToPage(1); lastTime = now; }
+            else if (state.currentPage === 1) {
+                const list = els.winnersList;
+                if (e.deltaY < 0 && (!list || list.scrollTop <= 0)) { scrollToPage(0); lastTime = now; }
+                else if (e.deltaY > 0 && (!list || list.scrollTop + list.clientHeight >= list.scrollHeight - 2)) { scrollToPage(2); lastTime = now; }
+            } else if (state.currentPage === 2 && e.deltaY < 0 && (!els.historyList || els.historyList.scrollTop <= 0)) {
+                scrollToPage(1); lastTime = now;
             }
-        }, { passive: false });
+        }, { passive: true });
 
         window.addEventListener("keydown", (e) => {
-            const target = e.target;
-            if (target && (target.closest?.("input, textarea, select") || target.isContentEditable)) return;
-            const now = Date.now();
-            if (now - lastTime < 200) return;
-            if (e.key === "ArrowDown" && currentPage < 2) {
-                scrollToPage(currentPage + 1);
-                lastTime = now;
-            } else if (e.key === "ArrowUp" && currentPage > 0) {
-                scrollToPage(currentPage - 1);
-                lastTime = now;
-            }
+            if (e.target?.closest?.("input, textarea, select") || state.phase === "awarding" || state.blackout) return;
+            if (e.key === "ArrowDown" && state.currentPage < 2) scrollToPage(state.currentPage + 1);
+            else if (e.key === "ArrowUp" && state.currentPage > 0) scrollToPage(state.currentPage - 1);
         });
-
-        let touchStartY = 0;
-        window.addEventListener("touchstart", (e) => {
-            touchStartY = e.changedTouches[0].screenY;
-        }, { passive: true });
-        window.addEventListener("touchend", (e) => {
-            const diff = e.changedTouches[0].screenY - touchStartY;
-            if (Math.abs(diff) < 50) return;
-            if (diff < 0 && currentPage < 2) scrollToPage(currentPage + 1);
-            else if (diff > 0 && currentPage > 0) scrollToPage(currentPage - 1);
-        }, { passive: true });
-
-        pageNavDots.forEach((dot) => {
-            dot.addEventListener("click", () => {
-                const idx = Number(dot.getAttribute("data-page"));
-                if (Number.isFinite(idx)) scrollToPage(idx);
-            });
-        });
-        backToDraw?.addEventListener("click", () => scrollToPage(0));
     }
 
-    // ====== 启动与后端握手 ======
-    async function detectAndHydrateBackend() {
-        if (!backend || typeof backend.checkHealth !== "function") return;
-        const health = await backend.checkHealth();
-        backendOnline = !!health?.online;
-        if (syncStatusBadge && syncStatusText) {
-            syncStatusBadge.classList.toggle("is-online", backendOnline);
-            syncStatusBadge.classList.toggle("is-offline", !backendOnline);
-            syncStatusText.textContent = backendOnline ? "本地服务已同步" : "离线模式";
+    function setupOnboardingAndAbout() {
+        const ob = document.getElementById("onboarding-overlay");
+        const dismiss = document.getElementById("onboarding-dismiss");
+        if (ob && localStorage.getItem(ONBOARDING_KEY) !== "1" && state.participants.length === 0) {
+            ob.removeAttribute("hidden");
         }
-        if (!backendOnline) return;
+        const closeOb = () => {
+            ob?.setAttribute("hidden", "");
+            if (dismiss?.checked) localStorage.setItem(ONBOARDING_KEY, "1");
+        };
+        document.getElementById("onboarding-sample")?.addEventListener("click", () => { loadSampleParticipants(); closeOb(); });
+        document.getElementById("onboarding-start")?.addEventListener("click", () => { closeOb(); openSidebar("data"); });
 
-        const pendingConfig = readStoredPrizes(STORAGE_KEY_PENDING_PRIZE_CONFIG);
-        if (pendingConfig) {
-            await Promise.all([writePrizeConfig(pendingConfig), backend.syncState(buildFullSnapshot)]);
-            return;
-        }
+        const aboutModal = document.getElementById("about-modal");
+        document.getElementById("about-btn")?.addEventListener("click", () => aboutModal?.removeAttribute("hidden"));
+        aboutModal?.querySelector(".about-close")?.addEventListener("click", () => aboutModal.setAttribute("hidden", ""));
+        aboutModal?.addEventListener("click", (e) => { if (e.target === aboutModal) aboutModal.setAttribute("hidden", ""); });
+    }
 
-        // 若本地浏览器无数据，尝试从服务端 state.json 恢复
-        const serverState = await backend.loadServerState();
-        if (serverState && typeof serverState === "object") {
-            const localHasData = state.participants.length > 0 || state.winners.length > 0 || state.history.length > 0;
-            const serverHasData =
-                (Array.isArray(serverState.participants) && serverState.participants.length > 0) ||
-                (Array.isArray(serverState.winners) && serverState.winners.length > 0);
-            if (!localHasData && serverHasData) {
-                applyImportedSnapshot(serverState);
-                showToast("已从本地服务自动恢复上次抽奖进度", "success", 2800);
-            }
+    // ====== 启动与后端握手 + 崩溃轮次恢复 ======
+    async function poll() {
+        if (live.busy) return;
+        try {
+            const prior = live.book;
+            const changed = await live.sync(liveError || !backendOnline);
+            backendOnline = true;
+            const retry = liveError;
+            liveError = false;
+            if (changed && live.book) {
+                const stillPrimary = live.owns && prior?.isOwner && prior?.session===live.book.session;
+                if (stillPrimary && !retry && !live.uncertain && !state.activeRound && !live.book.activeRound &&
+                    (state.isContinuousSpinning || state.phase==="idle")) {
+                    adoptLive(live.book);
+                    renderWinnersUI();
+                    renderHistoryUI();
+                    updateStatus();
+                    return;
+                }
+                if (stillPrimary && !retry && state.isSpinning && state.activeRound?.roundId===live.book.activeRound?.roundId) {
+                    state.winners=live.book.winners;
+                    state.activeRound.seats=live.book.activeRound.seats;
+                    return;
+                }
+                activeSpinAborted = true;
+                clearSpinTimers();
+                for (const resolve of spinWaiters) resolve();
+                spinWaiters.clear();
+                audio?.stopSpin(true);
+                renderBook(true);
+            } else if (!live.book && state.mode === "live") {
+                location.reload();
+                return;
+            } else if (retry || changed) updateStatus();
+        } catch {
+            backendOnline = false;
+            liveError = !!live.book || live.uncertain || !!localStorage.getItem("v5.official");
+            if (liveError) updateStatus();
         }
+        if (live.book) localStorage.setItem("v5.official",live.book.session);
+        else if (backendOnline) localStorage.removeItem("v5.official");
+        syncBadge();
     }
 
     async function init() {
-        loadLocalData();
-        syncControlsFromState();
-
+        loadLocalBundle();
         setupConfirmModal();
-        setupSidebar();
-        setupFullscreen();
         setupEvents();
         setupScrollController();
-        setupAbout();
-
-        initPrizeSelector();
-        renderMachines(state.machineCount);
-        renderWinnersUI();
-        renderHistoryUI();
-        updateStatus();
-
-        await loadPrizeConfig();
-        initPrizeSelector();
-        applyPrizeDrawCount(getCurrentPrize());
-        updateStatus();
-
-        await detectAndHydrateBackend();
-        setupOnboarding();
-        setupPhotoWalls().catch(console.error);
+        setupOnboardingAndAbout();
+        if (!prizes.length && !localStorage.getItem(STORAGE_KEY_REHEARSAL)) await loadPrizeConfigFromServer();
+        if (!backendOnline) {
+            const health = await backend.checkHealth();
+            backendOnline = health.online && health.version === "5.0.0";
+        }
+        if (backendOnline && !state.participants.length) {
+            const old = await backend.loadServerState();
+            if (old?.mode==="rehearsal" && old.participants?.length) {
+                await importProgress(old);
+                el("onboarding-overlay").hidden = true;
+            }
+        }
+        director = window.createDirector({state, live, getPrizes:()=>prizes, current:getCurrentPrize,
+            choose:switchToPrizeIndex, configuration, command, locked, broadcast:broadcastStage,
+            showToast, downloadJson, saveSettings, applyTheme, play:()=>els.actionBtn.click(),
+            refresh:()=>renderBook(), preview:buildStagePayload, setCue:()=>updateStatus(), exportCSV:exportWinnersCsv});
+        el("take-control").onclick = async () => {
+            if (confirm("接管后旧控台将变为只读，是否继续？")) await command("takeover");
+        };
+        el("photo-mode").onclick = () => {
+            state.photo = !state.photo;
+            el("photo-mode").textContent = state.photo ? "退出合影" : "合影模式";
+            broadcastStage();
+        };
+        initialized = true;
+        await poll();
+        if (!live.book) {
+            if (state.activeRound) {
+                state.phase = "awarding";
+                state.machineCount = state.activeRound.seats.length;
+            } else applyPrizeSettings(getCurrentPrize());
+            syncControlsFromState();
+            syncModeUI();
+            initPrizeSelector();
+            renderMachines(state.machineCount);
+            renderWinnersUI();
+            renderHistoryUI();
+            if (state.activeRound) {
+                snapMachinesToWinners(state.activeRound.seats.map(s=>s.winner));
+                renderAwardingModal(state.activeRound);
+            }
+            updateStatus();
+        }
+        setupPhotoWalls().catch(()=>{});
+        setInterval(poll,1800);
     }
 
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
         window.addEventListener("load", () => {
-            navigator.serviceWorker.register("./sw.js").catch((err) => {
-                console.warn("Service Worker 注册失败", err);
-            });
+            navigator.serviceWorker.register("./sw.js").catch(() => {});
         });
     }
 
-    window.addEventListener("error", (event) => {
-        console.error("Global Error:", event.error);
-    });
-
-    init();
+    init().catch(err=>{ console.error(err); showToast("启动失败 · "+err.message,"error",12000); });
 })();

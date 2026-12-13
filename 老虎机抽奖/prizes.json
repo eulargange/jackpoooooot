@@ -4,14 +4,28 @@
     "name": "三等奖A",
     "count": 5,
     "drawCount": 5,
-    "blacklist": []
+    "blacklist": [],
+    "totalCount": 5,
+    "issuedCount": 0,
+    "preset": "warmup",
+    "isGrand": false,
+    "posterUrl": "",
+    "excludedGroups": [],
+    "excludedIds": []
   },
   {
     "id": 2,
     "name": "三等奖B",
     "count": 5,
     "drawCount": 5,
-    "blacklist": []
+    "blacklist": [],
+    "totalCount": 5,
+    "issuedCount": 0,
+    "preset": "warmup",
+    "isGrand": false,
+    "posterUrl": "",
+    "excludedGroups": [],
+    "excludedIds": []
   },
   {
     "id": 3,
@@ -22,7 +36,18 @@
       3,
       4,
       9
-    ]
+    ],
+    "totalCount": 1,
+    "issuedCount": 0,
+    "preset": "standard",
+    "isGrand": false,
+    "posterUrl": "",
+    "excludedGroups": [
+      3,
+      4,
+      9
+    ],
+    "excludedIds": []
   },
   {
     "id": 4,
@@ -33,7 +58,18 @@
       3,
       4,
       9
-    ]
+    ],
+    "totalCount": 1,
+    "issuedCount": 0,
+    "preset": "standard",
+    "isGrand": false,
+    "posterUrl": "",
+    "excludedGroups": [
+      3,
+      4,
+      9
+    ],
+    "excludedIds": []
   },
   {
     "id": 5,
@@ -44,7 +80,18 @@
       3,
       4,
       9
-    ]
+    ],
+    "totalCount": 1,
+    "issuedCount": 0,
+    "preset": "standard",
+    "isGrand": false,
+    "posterUrl": "",
+    "excludedGroups": [
+      3,
+      4,
+      9
+    ],
+    "excludedIds": []
   },
   {
     "id": 6,
@@ -55,7 +102,18 @@
       3,
       4,
       9
-    ]
+    ],
+    "totalCount": 1,
+    "issuedCount": 0,
+    "preset": "standard",
+    "isGrand": false,
+    "posterUrl": "",
+    "excludedGroups": [
+      3,
+      4,
+      9
+    ],
+    "excludedIds": []
   },
   {
     "id": 7,
@@ -66,7 +124,18 @@
       3,
       4,
       9
-    ]
+    ],
+    "totalCount": 1,
+    "issuedCount": 0,
+    "preset": "standard",
+    "isGrand": false,
+    "posterUrl": "",
+    "excludedGroups": [
+      3,
+      4,
+      9
+    ],
+    "excludedIds": []
   },
   {
     "id": 8,
@@ -78,7 +147,19 @@
       3,
       4,
       9
-    ]
+    ],
+    "totalCount": 1,
+    "issuedCount": 0,
+    "preset": "standard",
+    "isGrand": false,
+    "posterUrl": "",
+    "excludedGroups": [
+      2,
+      3,
+      4,
+      9
+    ],
+    "excludedIds": []
   },
   {
     "id": 12,
@@ -90,6 +171,18 @@
       3,
       4,
       9
-    ]
+    ],
+    "totalCount": 1,
+    "issuedCount": 0,
+    "preset": "finale",
+    "isGrand": true,
+    "posterUrl": "",
+    "excludedGroups": [
+      2,
+      3,
+      4,
+      9
+    ],
+    "excludedIds": []
   }
 ]

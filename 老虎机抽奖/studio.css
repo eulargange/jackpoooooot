@@ -1,0 +1,186 @@
+/* Stage surfaces and operator controls have independent layout budgets. */
+[hidden], .stage-main > [hidden] { display:none !important; }
+body:has(#rehearsal-banner:not([hidden])) .top-controls { top:49px; }
+body:has(.sidebar.open,.confirm-modal:not([hidden]),#studio:not([hidden]),.onboarding-overlay:not([hidden])) #rehearsal-banner { z-index:1800; }
+.top-controls {max-width:calc(100vw - 30px);flex-wrap:wrap;gap:5px;opacity:.95}
+#take-control {background:#fbd889;color:#321a09;font-weight:800}
+.handoff-card {max-height:90vh;overflow:auto}
+.handoff-row {gap:12px;overflow-wrap:anywhere}
+#photo-mode {color:#30210a;background:#f2d491}
+.award-seat-card {min-width:0}
+#toast-container {z-index:6100}
+body:has(#studio:not([hidden])) .top-controls {pointer-events:none}
+#studio {
+    --paper:#f4f0e6;--hint:#afbac7;--line:#343c46;--gold:#f6ce89;--panel:#191e26;
+    position:fixed;inset:0;z-index:5000;overflow:auto;background:#10141a;color:var(--paper);
+    font:15px/1.6 system-ui,sans-serif;text-align:left;padding:clamp(18px,3vw,62px);
+}
+#studio * {box-sizing:border-box}
+#studio :is(h2,h3,p) {margin:0}
+#studio h2 {font-size:26px;color:var(--paper);letter-spacing:.03em}
+#studio h3 {font-size:18px;letter-spacing:.04em}
+#studio .kicker {font-size:11px;color:var(--gold);letter-spacing:.17em;font-weight:750}
+.studio-head,.studio-row,.desk-row {
+    display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+}
+.studio-head {justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:24px}
+#studio button,#studio input,#studio textarea,#studio .upload {
+    appearance:auto;color:var(--paper);background:#222932;font:inherit;line-height:1.4;
+    border-radius:8px;border:1px solid #3b4653;padding:9px 14px;max-width:100%;margin:0;width:auto;
+}
+#studio button,#studio .upload {cursor:pointer}
+#studio button:hover,#studio button:focus-visible,#studio .upload:hover {border-color:var(--gold);color:var(--gold)}
+#studio button:disabled {opacity:.45;cursor:default}
+#studio button[aria-pressed=true],#studio button.emphasis {font-weight:700;background:var(--gold);color:#2d2315;border-color:transparent}
+#studio input[type=file] {display:none}
+#studio input[type=number]{max-width:85px}
+#studio input[type=search]{min-width:min(90%,280px)}
+#studio input[type=time]{color-scheme:dark}
+#studio textarea{width:100%;resize:vertical;background:#0f1319;font-size:18px;min-height:76px}
+#studio p,#studio time,#studio label,#studio-clock,.desk-row span {color:var(--hint)}
+#studio-clock {font-variant-numeric:tabular-nums}
+#studio-run {display:grid;grid-template-columns:minmax(360px,2fr) minmax(410px,3fr);gap:clamp(16px,2.6vw,44px)}
+.studio-pane,.monitor,.run-sheet {display:flex;flex-direction:column;gap:14px;min-width:0}
+.monitor .studio-row:first-child,.run-sheet .studio-row:first-child {justify-content:space-between}
+#monitor-slot {width:100%;aspect-ratio:16/9;background:#070b0e;overflow:hidden;border-radius:14px;position:relative}
+#monitor-slot iframe {border:0;position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+#cue-list {list-style:none;padding:0;margin:0}
+#cue-list li {display:flex;align-items:center;gap:7px;border-bottom:1px solid var(--line);padding:8px 0}
+#studio #cue-list button {font-size:14px;padding:6px 10px}
+#cue-list button:first-of-type {text-align:left;flex:1;min-width:0;overflow-wrap:anywhere}
+#cue-list span {font-size:13px;color:var(--hint)}
+#cue-list li:has([aria-pressed=true]) time,#studio #test-result,#studio #claim-total {color:var(--gold)}
+#studio-wrap {max-width:1000px;margin:auto}
+#studio-wrap h3 {margin-top:12px}
+#studio-digest {font:12px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}
+.desk-row {padding:16px 0;border-top:1px solid var(--line)}
+.desk-row strong {min-width:100px}
+.desk-row span:nth-child(3) {flex:1;min-width:150px}
+#studio #end-show {color:#ffae91}
+#studio hr {width:100%;border:0;border-top:1px solid var(--line)}
+@media(max-width:930px) {
+    #studio-run{grid-template-columns:1fr}
+    #cue-list {max-height:34vh;overflow:auto}
+    .top-controls .control-pill-text{display:none}
+    .top-controls .control-pill {padding:5px 8px}
+    #studio nav {display:flex;flex-wrap:wrap;gap:5px}
+    #studio button {padding:8px 10px;font-size:14px}
+}
+@media(max-width:600px) {
+    .top-controls {left:6px;max-width:calc(100vw - 12px)}
+    .top-controls .sync-badge,.top-controls .mode-badge {font-size:11px}
+    .rehearsal-banner {width:100%;justify-content:center;font-size:11px;padding:4px 8px;gap:5px}
+    #studio #cue-list button {padding:6px}
+    #cue-list li {gap:4px}
+    .stage-poster-card {flex-direction:column}
+    #studio {padding:14px}
+}
+.theme-picker {grid-template-columns:repeat(3,1fr);flex-wrap:wrap}
+.swatch-drive {background:linear-gradient(125deg,#223f5a,#65edee)}
+.swatch-race {background:linear-gradient(125deg,#1d2533,#f64d32)}
+.swatch-ivory {background:linear-gradient(125deg,#ffebc8,#ad8451)}
+html:is([data-theme=drive],[data-theme=race],[data-theme=ivory]) {
+    --bg-color:#08111c;--surface-card:#111e30df;--surface-modal:linear-gradient(160deg,#1b293a,#0d121b);
+    --surface-glass:#101b2ced;--primary-color:#0d788a;--primary-glow:#21beda55;
+    --secondary-color:#9bf2ee;--gold-bright:#c6fff6;--gold-mid:#5cd1cd;--gold-dark:#24888a;
+    --border-gold:#8de0e449;--border-gold-strong:#8de0e499;--machine-red:#214258;--machine-red-deep:#10232f;
+    --cabinet-red:#2a4257;--cabinet-red-dark:#101b29;--accent-btn-bg:linear-gradient(180deg,#8df4ee,#59cec7);
+    --accent-btn-text:#091a25;--accent-btn-shadow:#176671;--nav-active-bg:#166c7d;
+    --reel-bg:#111e30;--reel-text:#bdfffa;--payline-color:#58ede9;
+    --bg-grad-1:radial-gradient(ellipse at 50% 60%,#123f5b66,transparent 70%);
+    --bg-grad-2:linear-gradient(20deg,#070c14,transparent);
+    --bg-grad-3:linear-gradient(#08111c,#122538);
+}
+html[data-theme=race] {
+    --secondary-color:#ffbc8e;--gold-bright:#fff0db;--gold-mid:#ff8a60;
+    --accent-btn-bg:linear-gradient(#ffdcb8,#ff9565);--accent-btn-shadow:#922513;
+    --reel-text:#ffdda6;--machine-red:#ce3423;--bg-grad-1:linear-gradient(124deg,transparent 20%,#fa482831 20% 21%,transparent 21% 25%,#fa482810 25% 35%,transparent 35%);
+}
+html[data-theme=ivory] {
+    --secondary-color:#ecd3a3;--gold-bright:#ffeccc;--gold-mid:#cba46e;--reel-bg:#f6eddd;--reel-text:#48382a;
+    --border-gold:#ecd3a355;--machine-red:#4b4037;--cabinet-red:#41372c;--cabinet-red-dark:#211e1c;
+    --accent-btn-bg:linear-gradient(#fff2d8,#ebc997);--accent-btn-shadow:#936e38;
+    --bg-grad-1:radial-gradient(ellipse at 50% 0%,#74614555,transparent 65%);--bg-grad-3:linear-gradient(#28221e,#1c1a19);
+}
+html[data-theme=ivory] .stage-winner-name {font-family:serif;color:#403125}
+.stage-readonly-body {height:100dvh;box-sizing:border-box;padding:5vh 4vw 2vh}
+.stage-main {min-height:0;max-width:92vw;position:relative;isolation:isolate;gap:3vh}
+.stage-header {max-width:90vw}
+.stage-prize-headline {font-size:min(5.8vh,5.4vw);overflow-wrap:anywhere}
+.stage-event-title,.stage-rule-summary {font-size:min(2.4vh,3.2vw)}
+.stage-poster-card {padding:4vh 4vw;gap:3vw;max-width:90vw}
+.stage-poster-visual {width:18vh;height:18vh;flex-shrink:0}
+.stage-poster-name {font-size:min(5.5vh,5vw)}
+.stage-poster-stats,.stage-poster-tag {font-size:min(2.5vh,3vw)}
+.stage-reel-rows {gap:1vh;padding:2vh}
+.stage-reel-row {grid-template-columns:repeat(8,min(8vw,10vh));gap:1vw}
+.stage-reel-cell {height:9vh;font-size:5vh}
+.stage-reel-cell.landed {background:var(--secondary-color);color:#251c13}
+.stage-spinning-caption {font-size:2.6vh}
+.stage-winners-grid {gap:min(1.4vw,2vh)}
+.stage-winner-card {min-width:0;max-width:32vw;flex:1 0 25%;padding:3vh 2vw;overflow-wrap:anywhere}
+.stage-winner-name {font-size:min(5.5vh,4vw)}
+.stage-winner-sub {font-size:min(2.6vh,2vw)}
+.stage-awarding-banner {font-size:min(3.5vh,3vw);text-align:center}
+.stage-winner-card.is-grand-card {max-width:80vw;padding:7vh 5vw}
+.stage-winner-card.is-grand-card .stage-winner-name {font-size:min(12vh,10vw)}
+.stage-readonly-body.photo :is(.stage-footer,.stage-rule-summary,.stage-awarding-banner),
+.stage-readonly-body[data-phase=interlude] :is(.stage-event-title,.stage-rule-summary) {display:none}
+#stage-interlude {font-size:min(8vh,8vw);font-weight:700;text-align:center}
+#speed-dial {display:none}
+html[data-theme=drive] #speed-dial {
+    position:absolute;display:grid;place-items:center;z-index:-1;width:min(80vw,85vh);aspect-ratio:1;
+    background:repeating-conic-gradient(from -120deg,#6df3eb88 0 .45deg,transparent .45deg 4deg);
+    border-radius:50%;clip-path:polygon(0 0,100% 0,100% 78%,50% 51%,0 78%);opacity:.65;
+}
+#speed-dial::before {content:"";position:absolute;inset:5%;background:#0c1c2a;border-radius:50%}
+#speed-dial span {position:absolute;top:24%;font:600 2vh monospace;letter-spacing:.3em}
+#speed-dial i {width:.7%;height:48%;position:absolute;bottom:50%;transform-origin:bottom;
+    transform:rotate(-110deg);background:#ff654a;box-shadow:0 0 18px #e18550;transition:transform .9s}
+body[data-phase=spinning] #speed-dial i {animation:rev 2.2s cubic-bezier(.22,.6,.28,1) infinite alternate}
+body[data-phase=awarding] #speed-dial i {transform:rotate(110deg)}
+@keyframes rev {from{transform:rotate(-110deg)}to{transform:rotate(106deg)}}
+html[data-theme=race] .stage-reel-cell {position:relative;border-bottom:3px solid #e95539}
+html[data-theme=race] .stage-reel-cell:not(.landed)::after {content:"";position:absolute;bottom:0;width:22%;height:9%;
+    border-radius:4px;background:#ff6d39;animation:race .72s linear infinite}
+html[data-theme=race] .stage-reel-cell:nth-child(even)::after {animation-duration:.95s}
+@keyframes race {from{left:0}to{left:78%}}
+.finale[data-phase=awarding] .stage-winner-card {animation:arrival 1s cubic-bezier(.16,.85,.28,1) both}
+@keyframes arrival {from{opacity:0;transform:translateY(7vh) scale(.75)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){#speed-dial i,.stage-winner-card,.stage-reel-cell::after{animation:none!important}}
+@media(max-height:540px) and (orientation:landscape) {
+    .stage-footer {display:none}
+    .stage-readonly-body .rehearsal-banner {font-size:2.5vh;padding:1vh}
+    .stage-winner-card {padding:1.5vh;border-radius:2vh}
+    .stage-poster-card {padding:2vh}
+}
+#page-draw .container {padding-top:var(--controls-cutoff,80px)}
+body:not(.stage-readonly-body) .top-controls{align-content:flex-start}
+body[data-phase=awarding] .top-controls {z-index:2100}
+body[data-phase=awarding] .top-controls button:not(#director-open,#take-control,#open-stage-btn,#talk-duck-btn,#blackout-btn,#fullscreen-toggle){display:none}
+@media(max-height:810px){
+    #page-draw .draw-stats {padding:6px 20px;gap:16px}
+    #page-draw .draw-stat-value {font-size:18px}
+    #page-draw .idle-poster-strip {margin:0 auto;padding:5px 14px}
+    #page-draw .spin-button {font-size:20px;padding:12px 24px}
+}
+@media(max-width:640px){
+    #page-draw .container {width:100vw}
+    #page-draw .draw-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;max-width:94vw}
+    #page-draw .draw-stat-divider {display:none}
+    #page-draw .draw-stat-value {max-width:39vw;font-size:14px}
+    #page-draw .idle-poster-strip {display:none}
+    #page-draw .spin-button {font-size:16px;white-space:normal;max-width:86vw}
+    #page-draw .machine-body-bottom {padding-bottom:55px}
+    #page-draw .stage-action-row{flex-wrap:wrap;gap:10px}
+}
+#speed-dial span {top:10%;font-size:1.65vh}
+.stage-readonly-body.photo #speed-dial {opacity:.28}
+.stage-readonly-body.photo #speed-dial i,.stage-readonly-body.photo #speed-dial span {display:none}
+.stage-readonly-body.photo .stage-winner-card {animation:none}
+:is(html[data-theme=drive],html[data-theme=race]) .stage-winner-card {background:linear-gradient(145deg,#182b40,#0a1422);border-width:2px}
+:is(html[data-theme=drive],html[data-theme=race]) .stage-winner-name {color:#fff}
+:is(html[data-theme=drive],html[data-theme=race]) .stage-winner-sub {color:var(--secondary-color);letter-spacing:.1em}
+.stage-readonly-body.hush .stage-reel-rows {opacity:.3;transition:opacity 400ms}
+.stage-readonly-body.hush .stage-spinning-caption {font-size:4vh;letter-spacing:.35em}
+.stage-readonly-body.finale .stage-awarding-view .is-grand-card {animation-duration:1.4s}

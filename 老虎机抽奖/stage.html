@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="classic">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>标定你的幸运 · 只读投影舞台</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="studio.css">
+    <script src="confetti.browser.min.js"></script>
+</head>
+
+<body class="stage-readonly-body">
+    <!-- 彩排模式强制横幅（不可隐藏） -->
+    <div id="stage-rehearsal-banner" class="rehearsal-banner" hidden>
+        <span>⚠️ 彩排模式 · 试抽结果不计入正式场</span>
+    </div>
+
+    <!-- 黑场 / 活动主视觉过场帘（B 键） -->
+    <div id="stage-blackout" class="blackout-curtain" hidden>
+        <div class="blackout-content">
+            <div class="blackout-emblem">🎰</div>
+            <h1 id="stage-blackout-title">标定你的幸运</h1>
+            <p class="blackout-sub">精彩即将继续</p>
+        </div>
+    </div>
+
+    <!-- 主舞台 -->
+    <main class="stage-main">
+        <div id="speed-dial" aria-hidden="true"><i></i><span>RPM &nbsp; × 1000</span></div>
+        <header class="stage-header">
+            <div class="stage-event-title" id="stage-event-title">标定你的幸运</div>
+            <h1 class="stage-prize-headline" id="stage-prize-headline">等待导播开启抽奖...</h1>
+            <div class="stage-rule-summary" id="stage-rule-summary"></div>
+        </header>
+
+        <section id="stage-interlude" hidden></section>
+        <!-- 待机奖品海报 -->
+        <section id="stage-idle-poster" class="stage-poster-card">
+            <div class="stage-poster-visual" id="stage-poster-visual">
+                <span class="stage-poster-icon">🎁</span>
+            </div>
+            <div class="stage-poster-meta">
+                <div class="stage-poster-tag" id="stage-poster-tag">即将抽取</div>
+                <div class="stage-poster-name" id="stage-poster-name">—</div>
+                <div class="stage-poster-stats">
+                    <span>剩余名额 <strong id="stage-stat-left">0</strong></span>
+                    <span>·</span>
+                    <span>本轮抽取 <strong id="stage-stat-batch">0</strong></span>
+                    <span>·</span>
+                    <span>有效奖池 <strong id="stage-stat-pool">0</strong></span>
+                </div>
+            </div>
+        </section>
+
+        <!-- 滚动状态展示 -->
+        <section id="stage-spinning-view" class="stage-spinning-view" hidden>
+            <div class="stage-reel-rows" id="stage-reel-rows"></div>
+            <div class="stage-spinning-caption" id="stage-spinning-caption">🎰 幸运数字高速滚动中...</div>
+        </section>
+
+        <!-- 揭晓与请上台领奖（支持普通多卡 & 特等奖全屏姓名卡） -->
+        <section id="stage-awarding-view" class="stage-awarding-view" hidden>
+            <div class="stage-awarding-banner" id="stage-awarding-banner">🏆 请以下幸运儿上台领奖 🏆</div>
+            <div class="stage-winners-grid" id="stage-winners-grid"></div>
+        </section>
+    </main>
+
+    <!-- 底部极简投影状态条 -->
+    <footer class="stage-footer">
+        <span id="stage-sync-pill">只读投影 · 等待控台连接</span>
+        <button type="button" id="stage-fullscreen-btn" class="stage-mini-btn">⛶ 全屏</button>
+    </footer>
+
+    <script>
+        (function () {
+            "use strict";
+
+            const CHANNEL_NAME = "lottery-stage-v3";
+            const CHARS = "2749135680";
+            let lastSeq = -1;
+            let spinInterval = null;
+            let currentPhase = "idle";
+
+            const els = {
+                rehearsalBanner: document.getElementById("stage-rehearsal-banner"),
+                blackout: document.getElementById("stage-blackout"),
+                blackoutTitle: document.getElementById("stage-blackout-title"),
+                eventTitle: document.getElementById("stage-event-title"),
+                prizeHeadline: document.getElementById("stage-prize-headline"),
+                ruleSummary: document.getElementById("stage-rule-summary"),
+                idlePoster: document.getElementById("stage-idle-poster"),
+                posterVisual: document.getElementById("stage-poster-visual"),
+                posterTag: document.getElementById("stage-poster-tag"),
+                posterName: document.getElementById("stage-poster-name"),
+                statLeft: document.getElementById("stage-stat-left"),
+                statBatch: document.getElementById("stage-stat-batch"),
+                statPool: document.getElementById("stage-stat-pool"),
+                spinningView: document.getElementById("stage-spinning-view"),
+                reelRows: document.getElementById("stage-reel-rows"),
+                spinningCaption: document.getElementById("stage-spinning-caption"),
+                awardingView: document.getElementById("stage-awarding-view"),
+                awardingBanner: document.getElementById("stage-awarding-banner"),
+                winnersGrid: document.getElementById("stage-winners-grid"),
+                syncPill: document.getElementById("stage-sync-pill"),
+                fullscreenBtn: document.getElementById("stage-fullscreen-btn")
+            };
+
+            function stopSpinAnimation() {
+                if (spinInterval) {
+                    clearInterval(spinInterval);
+                    spinInterval = null;
+                }
+            }
+
+            let lockedTargets = [], finale = false, lastSeats="";
+            let since = 0, duration = 5000;
+            function startSpinAnimation(rowCount) {
+                stopSpinAnimation();
+                const count = Math.max(1, Math.min(5, Number(rowCount) || 1));
+                els.reelRows.innerHTML = "";
+                const cells = [];
+                for (let r = 0; r < count; r++) {
+                    const row = document.createElement("div");
+                    row.className = "stage-reel-row";
+                    for (let c = 0; c < 8; c++) {
+                        const box = document.createElement("div");
+                        box.className = "stage-reel-cell";
+                        box.textContent = CHARS[Math.floor(Math.random() * CHARS.length)];
+                        row.appendChild(box);
+                        cells.push(box);
+                    }
+                    els.reelRows.appendChild(row);
+                }
+                spinInterval = setInterval(() => {
+                    for (let i = 0; i < cells.length; i++) {
+                        const code = lockedTargets[Math.floor(i/8)];
+                        const fraction = (performance.now()-since)/duration;
+                        const threshold = finale ? [.48,.53,.58,.63,.68,.73,.79,.95][i%8] : .12 + (i%8)*.106;
+                        const fixed = code && fraction >= threshold;
+                        if (finale && i===0) {
+                            document.body.classList.toggle("hush",fraction<.2 || (fraction>.84 && fraction<.95));
+                            els.spinningCaption.textContent=fraction<.2?"最后一份幸运":fraction<.84?"即 将 揭 晓":fraction<.95?"· · ·":"幸 运 定 格";
+                        }
+                        cells[i].classList.toggle("landed",!!fixed);
+                        cells[i].textContent = fixed ? code[i%8] : CHARS[Math.floor(Math.random()*CHARS.length)];
+                    }
+                }, 65);
+            }
+
+            function fireStageConfetti(isGrand, liteMode) {
+                if (typeof confetti === "undefined") return;
+                const count = liteMode ? 35 : isGrand ? 140 : 75;
+                confetti({
+                    particleCount: count,
+                    spread: isGrand ? 120 : 85,
+                    origin: { y: 0.65 },
+                    zIndex: 2100
+                });
+            }
+
+            function renderStage(snapshot) {
+                if (!snapshot || typeof snapshot !== "object") return;
+                if (Number.isFinite(snapshot.seq) && snapshot.seq <= lastSeq) return;
+                if (Number.isFinite(snapshot.seq)) lastSeq = snapshot.seq;
+
+                const theme = snapshot.theme || "classic";
+                document.documentElement.setAttribute("data-theme", theme);
+                document.body.classList.toggle("lite-mode", !!snapshot.liteMode);
+
+                const title = snapshot.customTitle || "标定你的幸运";
+                els.eventTitle.textContent = title;
+                els.blackoutTitle.textContent = title;
+                document.title = `${title} · 只读投影舞台`;
+
+                // 彩排横幅强制展示
+                if (snapshot.mode === "rehearsal") {
+                    els.rehearsalBanner.removeAttribute("hidden");
+                } else {
+                    els.rehearsalBanner.setAttribute("hidden", "");
+                }
+
+                // 黑场帘
+                if (snapshot.blackout || snapshot.phase === "blackout") {
+                    els.blackout.removeAttribute("hidden");
+                } else {
+                    els.blackout.setAttribute("hidden", "");
+                }
+
+                const prize = snapshot.currentPrize || {};
+                const prizeName = prize.name || "—";
+                els.prizeHeadline.textContent = prizeName;
+                els.ruleSummary.textContent = snapshot.publicRuleSummary || "";
+                els.posterName.textContent = prizeName;
+                els.posterTag.textContent = prize.isGrand ? "👑 压轴大奖" : "即将抽取";
+                els.statLeft.textContent = String(snapshot.stats?.prizeLeft ?? prize.count ?? 0);
+                els.statBatch.textContent = String(snapshot.machineCount ?? prize.drawCount ?? 1);
+                els.statPool.textContent = snapshot.stats?.sealed ? "已封存" : String(snapshot.stats?.validPool ?? 0);
+
+                if (prize.posterUrl) {
+                    els.posterVisual.innerHTML = "";
+                    const img = document.createElement("img");
+                    img.src = prize.posterUrl;
+                    img.alt = prizeName;
+                    img.className = "stage-poster-img";
+                    els.posterVisual.appendChild(img);
+                } else {
+                    els.posterVisual.innerHTML = `<span class="stage-poster-icon">${prize.isGrand ? "👑" : "🎁"}</span>`;
+                }
+
+                const phase = snapshot.cue ? "interlude" : snapshot.phase || "idle";
+                const cue = document.getElementById("stage-interlude");
+                cue.hidden = phase !== "interlude";
+                cue.textContent = snapshot.cue || "";
+                document.body.dataset.phase = phase;
+                document.body.classList.toggle("photo",!!snapshot.photo);
+                document.body.classList.toggle("finale",!!prize.isGrand);
+                if (phase === "interlude") els.prizeHeadline.textContent = title;
+                const phaseChanged = phase !== currentPhase;
+                currentPhase = phase;
+
+                els.idlePoster.hidden = phase !== "idle";
+                els.spinningView.hidden = phase !== "spinning";
+                els.awardingView.hidden = !(phase === "revealing" || phase === "awarding");
+
+                if (phase === "spinning") {
+                    if (snapshot.finale && !finale) {
+                        since=performance.now();
+                        duration=10000;
+                    } else if (!snapshot.finale && snapshot.targets?.length && (!lockedTargets.length || phaseChanged)) {
+                        since = performance.now();
+                        duration = Math.max(300,(snapshot.pace || 5)*1000);
+                    }
+                    finale = !!snapshot.finale;
+                    lockedTargets = snapshot.targets || [];
+                    if (phaseChanged || !spinInterval) {
+                        startSpinAnimation(snapshot.machineCount || 1);
+                    }
+                    els.spinningCaption.textContent = snapshot.stepHint || "🎰 幸运数字高速滚动中...";
+                } else {
+                    lockedTargets = [];
+                    finale = false;
+                    document.body.classList.remove("hush");
+                    stopSpinAnimation();
+                }
+
+                if (phase === "revealing" || phase === "awarding") {
+                    const seats = Array.isArray(snapshot.seats) ? snapshot.seats : [];
+                    const isGrand = !!prize.isGrand && seats.length === 1;
+                    els.awardingView.classList.toggle("is-grand-reveal", isGrand);
+                    els.awardingBanner.textContent = isGrand
+                        ? `👑 恭喜「${prizeName}」唯一得主 👑`
+                        : `🏆 恭喜「${prizeName}」中奖者 · 请上台领奖 🏆`;
+
+                    const identity = JSON.stringify(seats);
+                    if (!phaseChanged && lastSeats===identity) return;
+                    lastSeats = identity;
+                    els.winnersGrid.innerHTML = "";
+                    els.winnersGrid.dataset.count = String(seats.length);
+                    seats.forEach((seat) => {
+                        const card = document.createElement("div");
+                        card.className = `stage-winner-card status-${seat.status || "pending"}`;
+                        if (isGrand) card.classList.add("is-grand-card");
+
+                        const nameEl = document.createElement("div");
+                        nameEl.className = "stage-winner-name";
+                        nameEl.textContent = seat.displayName || seat.winner?.name || "—";
+
+                        const subEl = document.createElement("div");
+                        subEl.className = "stage-winner-sub";
+                        subEl.textContent = [seat.subtitle, seat.code || seat.idMasked].filter(Boolean).join("  ·  ");
+                        card.append(nameEl,subEl);
+                        els.winnersGrid.appendChild(card);
+                    });
+
+                    if (phaseChanged) {
+                        fireStageConfetti(isGrand, !!snapshot.liteMode);
+                    }
+                }
+
+                els.syncPill.textContent = `只读投影已同步 · ${snapshot.liteMode ? "轻量档" : "标准档"}`;
+            }
+
+            // 1. 同机 BroadcastChannel 零延迟实时同步
+            if ("BroadcastChannel" in window) {
+                const bc = new BroadcastChannel(CHANNEL_NAME);
+                bc.onmessage = (evt) => {
+                    if (evt.data?.type === "stage-update") {
+                        renderStage(evt.data.payload);
+                    }
+                };
+                bc.postMessage({ type: "stage-hello" });
+            }
+
+            // 2. 服务端 /api/stage 轮询兜底（支持刷新后自动恢复当前舞台）
+            let reconnecting = false;
+            async function pollStage() {
+                if (!location.protocol.startsWith("http")) return;
+                try {
+                    const res = await fetch("./api/stage", {
+                        cache: "no-store",
+                        headers: { "X-Control-Role": "stage" }
+                    });
+                    if (!res.ok) throw new Error("stage unavailable");
+                    const data = await res.json();
+                    if (reconnecting) {
+                        reconnecting = false;
+                        els.syncPill.textContent = "只读投影 · 已重新连接";
+                    }
+                    if (data && typeof data === "object" && (data.seq > 0 || data.currentPrize)) {
+                        renderStage(data);
+                    }
+                } catch { reconnecting = true; els.syncPill.textContent = "连接中断 · 保留最后画面"; }
+            }
+            pollStage();
+            setInterval(pollStage, 750);
+
+            els.fullscreenBtn?.addEventListener("click", () => {
+                if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+                else document.exitFullscreen?.().catch(() => {});
+            });
+            window.addEventListener("keydown", (e) => {
+                if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey) {
+                    e.preventDefault();
+                    els.fullscreenBtn?.click();
+                }
+            });
+        })();
+    </script>
+</body>
+
+</html>

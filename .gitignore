@@ -4,3 +4,8 @@
 *.zip
 log-lottery-main/
 # 老虎机抽奖/ (整目录已加入版本控制，不要再忽略)
+
+# 本机 Python 运行环境与缓存
+老虎机抽奖/python/
+__pycache__/
+*.py[cod]

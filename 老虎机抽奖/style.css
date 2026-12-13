@@ -2399,3 +2399,784 @@ body {
     }
     .winner-card-delete { display: none !important; }
 }
+
+
+/* ==========================================================================
+   v3.0 旗舰升级样式：彩排防呆、过场黑屏、纯净舞台、奖品海报、领奖补抽、
+   特等奖全屏卡、后排可读性增强、轻量投影档与只读投影舞台 (stage.html)
+   ========================================================================== */
+
+/* 彩排模式强制横幅（即使 body.stage-pure-mode 也绝不隐藏！） */
+.rehearsal-banner {
+    position: fixed;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 4500;
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 16px;
+    border-radius: 0 0 14px 14px;
+    background: linear-gradient(90deg, #b45309 0%, #d97706 50%, #b45309 100%);
+    color: #fffbeb;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    box-shadow: 0 6px 20px rgba(180, 83, 9, 0.55);
+    border: 1px solid rgba(254, 243, 199, 0.45);
+    border-top: none;
+}
+
+.rehearsal-banner[hidden] {
+    display: none !important;
+}
+
+.rehearsal-handoff-btn {
+    border: none;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: #fffbeb;
+    color: #92400e;
+    font-size: 12px;
+    font-weight: 900;
+    cursor: pointer;
+    transition: transform 140ms ease, filter 140ms ease;
+}
+
+.rehearsal-handoff-btn:hover {
+    transform: scale(1.04);
+    filter: brightness(1.04);
+}
+
+/* 黑场 / 活动主视觉过场帘（B 键） */
+.blackout-curtain {
+    position: fixed;
+    inset: 0;
+    z-index: 3800;
+    background:
+        radial-gradient(circle at 50% 42%, var(--primary-glow) 0%, transparent 56%),
+        var(--bg-color);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    animation: fadeIn 240ms ease;
+}
+
+.blackout-curtain[hidden] {
+    display: none;
+}
+
+.blackout-emblem {
+    font-size: 84px;
+    margin-bottom: 14px;
+    filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.55));
+}
+
+.blackout-content h1 {
+    margin: 0 0 10px;
+    font-size: clamp(2.4rem, 6vw, 4.8rem);
+    font-weight: 900;
+    letter-spacing: 0.08em;
+    color: var(--secondary-color);
+    text-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+}
+
+.blackout-sub {
+    margin: 0;
+    font-size: 1.15rem;
+    color: var(--text-muted);
+    letter-spacing: 0.14em;
+}
+
+/* 纯净舞台模式（H 键隐藏非舞台控件，保留彩排横幅防呆） */
+body.stage-pure-mode .top-controls,
+body.stage-pure-mode .page-nav,
+body.stage-pure-mode .about-btn,
+body.stage-pure-mode .back-to-draw,
+body.stage-pure-mode #next-prize-btn {
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+/* 顶部模式徽章 & 讲话压低激活态 */
+.mode-badge {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 800;
+    user-select: none;
+}
+
+.mode-badge.is-rehearsal {
+    background: rgba(217, 119, 6, 0.28);
+    border: 1px solid rgba(251, 191, 36, 0.65);
+    color: #fde68a;
+}
+
+.mode-badge.is-live {
+    background: rgba(22, 163, 74, 0.25);
+    border: 1px solid rgba(74, 222, 128, 0.65);
+    color: #bbf7d0;
+}
+
+.control-pill.is-active-pill {
+    background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+    color: #1f1202;
+    border-color: #fde68a;
+}
+
+/* 后排可读性升级：放大信息条标签与主奖名 */
+.draw-stat-label {
+    font-size: 12.5px;
+}
+
+.draw-stat-value {
+    font-size: 21px;
+}
+
+.draw-stat-prize .draw-stat-value {
+    font-size: 23px;
+    max-width: 340px;
+}
+
+.draw-stat-next {
+    font-size: 16px;
+    opacity: 0.85;
+}
+
+/* 待机奖品海报条 */
+.idle-poster-strip {
+    flex: 0 0 auto;
+    margin: 0 auto 1vh;
+    padding: 8px 18px;
+    border-radius: 16px;
+    background: var(--surface-card);
+    border: 1px solid var(--border-gold);
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    max-width: min(86vw, 760px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+}
+
+.idle-poster-strip[hidden] {
+    display: none;
+}
+
+.idle-poster-thumb {
+    width: 52px;
+    height: 52px;
+    border-radius: 10px;
+    object-fit: cover;
+    border: 1px solid var(--border-gold-strong);
+    flex-shrink: 0;
+}
+
+.idle-poster-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    text-align: left;
+}
+
+.idle-poster-pill {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--accent-btn-bg);
+    color: var(--accent-btn-text);
+}
+
+.idle-poster-info strong {
+    font-size: 16px;
+    color: var(--secondary-color);
+}
+
+.idle-poster-rule {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+/* 底部控场按钮组 & 点按进度回执 */
+.stage-action-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.secondary-stage-btn {
+    height: 48px;
+    padding: 0 20px;
+    border-radius: 999px;
+    border: 1px solid var(--border-gold-strong);
+    background: var(--surface-glass);
+    backdrop-filter: blur(10px);
+    color: var(--secondary-color);
+    font-size: 15px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+    transition: transform 150ms ease, background 150ms ease, filter 150ms ease;
+}
+
+.secondary-stage-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    background: rgba(255, 209, 102, 0.2);
+}
+
+.secondary-stage-btn.btn-rush {
+    background: linear-gradient(180deg, #f97316 0%, #ea580c 100%);
+    color: #fff;
+    border-color: #fed7aa;
+}
+
+.secondary-stage-btn[hidden] {
+    display: none;
+}
+
+.step-feedback-pill {
+    padding: 5px 14px;
+    border-radius: 999px;
+    background: rgba(255, 209, 102, 0.16);
+    border: 1px solid var(--border-gold-strong);
+    color: var(--secondary-color);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.step-feedback-pill[hidden] {
+    display: none;
+}
+
+/* 滚筒落锁整行高亮脉冲 */
+.reel-frame-grid.is-locked-row {
+    border-color: var(--secondary-color);
+    box-shadow:
+        inset 0 0 24px rgba(0, 0, 0, 0.9),
+        0 0 26px rgba(255, 209, 102, 0.65);
+}
+
+.reel-frame-grid.is-locked-row .payline {
+    opacity: 1;
+    height: 4px;
+    box-shadow: 0 0 18px var(--secondary-color), 0 0 6px #fff;
+}
+
+/* 侧边栏三数账目、节目预设、碰撞告警、正式交接清单 */
+.sidebar-metrics-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+}
+
+.metric-chip-col {
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 8px 6px;
+}
+
+.eligibility-preview {
+    padding: 7px 10px;
+    border-radius: 9px;
+    background: rgba(255, 209, 102, 0.08);
+    border: 1px solid var(--border-gold);
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.45;
+}
+
+.eligibility-preview strong {
+    color: var(--secondary-color);
+}
+
+.collision-alert {
+    padding: 9px 11px;
+    border-radius: 10px;
+    background: rgba(220, 38, 38, 0.22);
+    border: 1px solid rgba(248, 113, 113, 0.65);
+    color: #fecaca;
+    font-size: 12px;
+    line-height: 1.5;
+    max-height: 140px;
+    overflow-y: auto;
+}
+
+.collision-alert[hidden] {
+    display: none;
+}
+
+.checkbox-align-bottom {
+    display: flex;
+    align-items: flex-end;
+    padding-bottom: 6px;
+}
+
+.preset-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.preset-card {
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-color);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: all 160ms ease;
+}
+
+.preset-card strong {
+    font-size: 13.5px;
+    color: var(--secondary-color);
+}
+
+.preset-card span {
+    font-size: 11.5px;
+    color: var(--text-muted);
+}
+
+.preset-card.is-active {
+    background: rgba(255, 209, 102, 0.16);
+    border-color: var(--secondary-color);
+    box-shadow: 0 0 0 1px var(--secondary-color);
+}
+
+.handoff-card {
+    max-width: 460px;
+}
+
+.handoff-checklist {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid var(--border-gold);
+    font-size: 13.5px;
+}
+
+.handoff-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.handoff-row span { color: var(--text-muted); }
+.handoff-row strong { color: var(--secondary-color); }
+
+/* ====== 揭晓与请上台领奖（含特等奖全屏姓名卡 + 逐席到场/补抽） ====== */
+.awarding-subbar {
+    padding: 8px 20px;
+    background: rgba(183, 28, 28, 0.08);
+    border-bottom: 1px solid rgba(249, 168, 37, 0.24);
+    color: #5c3a21;
+    font-size: 13.5px;
+    font-weight: 700;
+    text-align: center;
+}
+
+.awarding-grid {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    align-content: center;
+    gap: 16px;
+    overflow-y: auto !important;
+}
+
+.lottery-popup.is-grand-popup {
+    width: min(88vw, 1140px);
+    height: min(82vh, 760px);
+    box-shadow:
+        0 0 0 8px var(--cabinet-red),
+        0 0 80px rgba(255, 209, 102, 0.72),
+        0 30px 90px rgba(0, 0, 0, 0.85);
+}
+
+.award-seat-card {
+    background: linear-gradient(145deg, #ffffff 0%, #fff7df 100%);
+    border: 2px solid var(--secondary-color);
+    border-radius: 16px;
+    padding: 18px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-shadow: 0 10px 24px rgba(139, 15, 15, 0.14);
+    position: relative;
+    animation: cardIn 360ms cubic-bezier(0.2, 0.9, 0.2, 1.1) both;
+}
+
+.award-seat-card.is-grand-seat {
+    padding: 40px 28px;
+    min-height: 300px;
+}
+
+.award-seat-card.status-absent {
+    opacity: 0.78;
+    border-color: #ef4444;
+    background: linear-gradient(145deg, #fff5f5 0%, #fee2e2 100%);
+}
+
+.award-seat-card.status-present {
+    border-color: #22c55e;
+}
+
+.award-seat-name {
+    color: #b71c1c;
+    font-size: clamp(26px, 3.2vw, 44px);
+    font-weight: 900;
+    line-height: 1.2;
+    text-align: center;
+    word-break: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.award-seat-card.is-grand-seat .award-seat-name {
+    font-size: clamp(48px, 7vw, 88px);
+}
+
+.award-seat-sub {
+    color: #6b5340;
+    font-size: clamp(14px, 1.5vw, 19px);
+    font-weight: 700;
+    font-family: "SF Mono", "PingFang SC", sans-serif;
+}
+
+.award-seat-card.is-grand-seat .award-seat-sub {
+    font-size: clamp(18px, 2.2vw, 28px);
+}
+
+.seat-controls {
+    margin-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+
+.seat-pill-btn {
+    border: 1px solid rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.05);
+    color: #444;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 140ms ease;
+}
+
+.seat-pill-btn.is-active[data-status="present"] {
+    background: #16a34a;
+    color: #fff;
+    border-color: #16a34a;
+}
+
+.seat-pill-btn.is-active[data-status="proxy"] {
+    background: #2563eb;
+    color: #fff;
+    border-color: #2563eb;
+}
+
+.seat-pill-btn.is-active[data-status="absent"] {
+    background: #dc2626;
+    color: #fff;
+    border-color: #dc2626;
+}
+
+.seat-redraw-btn {
+    margin-top: 4px;
+    border: none;
+    background: linear-gradient(180deg, #f97316 0%, #dc2626 100%);
+    color: #fff;
+    padding: 5px 14px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(220, 38, 38, 0.35);
+}
+
+.seat-redraw-btn:hover {
+    filter: brightness(1.08);
+}
+
+/* ====== 投影轻量档 (body.lite-mode) ====== */
+body.lite-mode .photo-wall {
+    display: none !important;
+}
+
+body.lite-mode .draw-stats,
+body.lite-mode .control-pill,
+body.lite-mode .page-nav,
+body.lite-mode .winners-section,
+body.lite-mode .history-section,
+body.lite-mode .lottery-popup-container {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+body.lite-mode .big-slot-machine::before,
+body.lite-mode .big-slot-machine::after {
+    animation: none !important;
+}
+
+/* ====== 只读投影舞台页面 (stage.html) ====== */
+.stage-readonly-body {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4vh 4vw 2.5vh;
+    overflow: hidden;
+}
+
+.stage-main {
+    width: 100%;
+    max-width: 1520px;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3vh;
+}
+
+.stage-header {
+    text-align: center;
+}
+
+.stage-event-title {
+    font-size: clamp(1.1rem, 2.2vh, 1.8rem);
+    color: var(--text-muted);
+    letter-spacing: 0.14em;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.stage-prize-headline {
+    margin: 0;
+    font-size: clamp(2.4rem, 5.8vh, 4.6rem);
+    font-weight: 900;
+    color: var(--secondary-color);
+    text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+}
+
+.stage-rule-summary {
+    margin-top: 8px;
+    font-size: clamp(0.95rem, 1.6vh, 1.25rem);
+    color: var(--text-muted);
+}
+
+.stage-poster-card {
+    display: flex;
+    align-items: center;
+    gap: 32px;
+    padding: 32px 44px;
+    border-radius: 26px;
+    background: var(--surface-card);
+    border: 2px solid var(--border-gold-strong);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.52);
+    max-width: 960px;
+}
+
+.stage-poster-visual {
+    width: 160px;
+    height: 160px;
+    border-radius: 20px;
+    background: rgba(255, 209, 102, 0.12);
+    border: 2px solid var(--border-gold);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.stage-poster-icon { font-size: 72px; }
+.stage-poster-img { width: 100%; height: 100%; object-fit: cover; }
+
+.stage-poster-meta { text-align: left; }
+.stage-poster-tag {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: var(--accent-btn-bg);
+    color: var(--accent-btn-text);
+    font-weight: 900;
+    font-size: 13px;
+    margin-bottom: 10px;
+}
+
+.stage-poster-name {
+    font-size: clamp(1.8rem, 3.6vh, 3rem);
+    font-weight: 900;
+    color: var(--text-color);
+    margin-bottom: 12px;
+}
+
+.stage-poster-stats {
+    display: flex;
+    gap: 14px;
+    font-size: clamp(1rem, 2vh, 1.45rem);
+    color: var(--text-muted);
+}
+
+.stage-poster-stats strong { color: var(--secondary-color); }
+
+.stage-spinning-view {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+}
+
+.stage-reel-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 22px;
+    border-radius: 24px;
+    background: linear-gradient(180deg, var(--cabinet-red) 0%, var(--cabinet-red-dark) 100%);
+    border: 6px solid var(--secondary-color);
+    box-shadow: 0 20px 54px rgba(0, 0, 0, 0.65);
+}
+
+.stage-reel-row {
+    display: grid;
+    grid-template-columns: repeat(8, clamp(46px, 6.2vw, 94px));
+    gap: 10px;
+}
+
+.stage-reel-cell {
+    height: clamp(68px, 10vh, 128px);
+    border-radius: 10px;
+    background: var(--reel-bg);
+    color: var(--reel-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: clamp(2rem, 5vh, 4rem);
+    font-weight: 900;
+    font-family: "SF Mono", "Courier New", monospace;
+    box-shadow: inset 0 8px 14px rgba(0, 0, 0, 0.28), inset 0 -8px 14px rgba(0, 0, 0, 0.28);
+}
+
+.stage-spinning-caption {
+    font-size: clamp(1.2rem, 2.4vh, 1.8rem);
+    color: var(--secondary-color);
+    font-weight: 800;
+}
+
+.stage-awarding-view {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+}
+
+.stage-awarding-banner {
+    font-size: clamp(1.5rem, 3.2vh, 2.5rem);
+    font-weight: 900;
+    color: var(--secondary-color);
+}
+
+.stage-winners-grid {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 20px;
+}
+
+.stage-winner-card {
+    min-width: 240px;
+    max-width: 360px;
+    flex: 1 1 260px;
+    padding: 28px 24px;
+    border-radius: 20px;
+    background: linear-gradient(145deg, #fffdf8 0%, #fff4d2 100%);
+    border: 3px solid var(--secondary-color);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+    text-align: center;
+}
+
+.stage-winner-card.is-grand-card {
+    max-width: 760px;
+    padding: 54px 48px;
+    box-shadow: 0 0 70px rgba(255, 209, 102, 0.55), 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+.stage-winner-name {
+    color: #b71c1c;
+    font-size: clamp(2.1rem, 4.4vh, 3.6rem);
+    font-weight: 900;
+    line-height: 1.2;
+    word-break: break-word;
+}
+
+.stage-winner-card.is-grand-card .stage-winner-name {
+    font-size: clamp(3.6rem, 9vh, 6.8rem);
+}
+
+.stage-winner-sub {
+    margin-top: 8px;
+    color: #6b5340;
+    font-size: clamp(1.1rem, 2.2vh, 1.7rem);
+    font-weight: 700;
+}
+
+.stage-seat-badge {
+    display: inline-block;
+    margin-top: 12px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 800;
+}
+
+.badge-present { background: #16a34a; color: #fff; }
+.badge-proxy { background: #2563eb; color: #fff; }
+.badge-absent { background: #dc2626; color: #fff; }
+
+.stage-footer {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    color: var(--text-muted);
+    opacity: 0.65;
+}
+
+.stage-mini-btn {
+    border: 1px solid var(--border-gold);
+    background: transparent;
+    color: var(--text-color);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    cursor: pointer;
+}
